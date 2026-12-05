@@ -118,6 +118,10 @@ import org.telegram.utils.twidget.WidgetSandboxTheme;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DocumentObject;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuHistoryPolicy;
+import one.ayugram.data.AyuMessagesController;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLoader;
@@ -6366,6 +6370,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         if (messageObject.updateSideMenuEnabled(isSideMenuEnabled)) {
             messageChanged = true;
+        }
+        // AyuGram
+        final boolean ayuNowDeleted = AyuMessagesController.getInstance(currentAccount).isMessageDeleted(messageObject);
+        final boolean ayuNowSemiTransparent = AyuConfig.getSettings().getSemiTransparentDeletedMessages();
+        final String ayuMarksKey = AyuConfig.getSettings().getDeletedMark() + "\0" + AyuConfig.getSettings().getEditedMark();
+        if (ayuWasDeleted != ayuNowDeleted || ayuWasSemiTransparent != ayuNowSemiTransparent || !TextUtils.equals(ayuLastMarksKey, ayuMarksKey)) {
+            ayuWasDeleted = ayuNowDeleted;
+            ayuWasSemiTransparent = ayuNowSemiTransparent;
+            ayuLastMarksKey = ayuMarksKey;
+            dataChanged = true;
         }
         if (messageChanged || dataChanged || groupChanged || pollChanged || widthChanged && messageObject.isPoll() || isPhotoDataChanged(messageObject) || pinnedBottom != bottomNear || pinnedTop != topNear) {
             postRunnableHolder.clear();
@@ -15680,7 +15694,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
                 return LocaleController.formatPmEditedDate(editDate);
             }
-            return getString(R.string.EditedMessage) + " " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+            return AyuHistoryPolicy.formatEditedLabel(AyuConfig.getSettings(), getString(R.string.EditedMessage)) + " " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
         } else if (current.isSaved && current.messageOwner.fwd_from != null && (current.messageOwner.fwd_from.date != 0 || current.messageOwner.fwd_from.saved_date != 0)
                 // A widget keeps its time alone in Saved Messages: the pill over its corner stays short.
                 && !(MessageObject.getMedia(current.messageOwner) instanceof TLRPC.TL_messageMediaWidget)) {
@@ -15762,6 +15776,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
+        }
+        // AyuGram
+        if (AyuMessagesController.getInstance(currentAccount).isMessageDeleted(messageObject)) {
+            String deletedPrefix = AyuHistoryPolicy.formatDeletedTimePrefix(AyuConfig.getSettings());
+            if (!TextUtils.isEmpty(deletedPrefix)) {
+                timeString = TextUtils.isEmpty(timeString) ? deletedPrefix : deletedPrefix + " " + timeString;
+            }
         }
         if (signString != null) {
             if (messageObject.messageOwner.via_business_bot_id != 0) {
@@ -17561,6 +17582,21 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return right;
     }
 
+    // AyuGram
+    private boolean ayuWasDeleted;
+    private boolean ayuWasSemiTransparent;
+    private String ayuLastMarksKey;
+    private boolean ayuInsideDrawInternalLayer;
+
+    private float getAyuDeletedAlpha() {
+        if (currentMessageObject != null
+                && AyuConfig.getSettings().getSemiTransparentDeletedMessages()
+                && AyuMessagesController.getInstance(currentAccount).isMessageDeleted(currentMessageObject)) {
+            return AyuHistoryPolicy.DELETED_MESSAGE_ALPHA;
+        }
+        return 1f;
+    }
+
     @SuppressLint("WrongCall")
     @Override
     protected void onDraw(Canvas canvas) {
@@ -17585,7 +17621,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return;
         }
 
-        final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()));
+        // AyuGram
+        final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()) * getAyuDeletedAlpha());
         if (sponosoredAlpha == 0) {
             return;
         }
@@ -17798,7 +17835,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
 
         if (delegate == null || delegate.canDrawOutboundsContent() || transitionParams.messageEntering || getAlpha() != 1f) {
-            drawOutboundsContent(canvas);
+            // AyuGram
+            final boolean prevInsideLayer = ayuInsideDrawInternalLayer;
+            ayuInsideDrawInternalLayer = restoreToSponosoredAlpha != -1;
+            try {
+                drawOutboundsContent(canvas);
+            } finally {
+                ayuInsideDrawInternalLayer = prevInsideLayer;
+            }
         }
         updateSelectionTextPosition();
 
@@ -18171,7 +18215,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if ((drawBackground || transitionParams.animateDrawBackground) && currentBackgroundDrawable != null && (currentPosition == null || isDrawSelectionBackground() && (currentMessageObject.isMusic() || currentMessageObject.isDocument())) && !(enterTransitionInProgress && !currentMessageObject.isVoice())) {
             float alphaInternal = this.alphaInternal;
             if (fromParent) {
-                alphaInternal *= getAlpha();
+                alphaInternal *= getAlpha() * getAyuDeletedAlpha();
             }
             if (hasSelectionOverlay()) {
 //                if ((isPressed() && isCheckPressed || !isCheckPressed && isPressed) && !textIsSelectionMode()) {
@@ -19161,7 +19205,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 return;
             }
 
-            final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()));
+            // AyuGram
+            final float ayuSideAlpha = ayuInsideDrawInternalLayer ? 1f : getAyuDeletedAlpha();
+            final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()) * ayuSideAlpha);
             int restoreToSponosoredAlpha = -1;
             if (sponosoredAlpha != 255) {
                 restoreToSponosoredAlpha = canvas.saveLayerAlpha(sideStartX, sideStartY, sideStartX + dp(32), sideStartY + dp(64), sponosoredAlpha);
@@ -21706,6 +21752,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         if (currentMessageObject != null && currentMessageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
             return;
+        }
+        // AyuGram
+        if (fromParent) {
+            alpha *= getAyuDeletedAlpha();
         }
         for (int i = 0; i < 2; i++) {
             float currentAlpha = alpha;

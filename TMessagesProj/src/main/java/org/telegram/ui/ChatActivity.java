@@ -118,6 +118,11 @@ import androidx.collection.LongSparseArray;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.ColorUtils;
+
+import one.ayugram.data.AyuMessagesController;
+import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.ui.AyuDeletedMessagesActivity;
+import one.ayugram.ui.AyuEditHistorySheet;
 import androidx.core.graphics.Insets;
 import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
@@ -1302,6 +1307,8 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SEND_MONEY = 117;
     public final static int OPTION_STOP_LIVE_LOCATION = 118;
     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
+    // AyuGram
+    public final static int OPTION_AYU_EDIT_HISTORY = 200;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -1732,6 +1739,8 @@ public class ChatActivity extends BaseFragment implements
 
     private final static int chat_menu_topic_create = 73;
     private final static int chat_menu_topics_panel = 75;
+    // AyuGram
+    private final static int ayu_deleted_messages = 100;
 
     private final static int id_chat_compose_panel = 1000;
 
@@ -2954,6 +2963,7 @@ public class ChatActivity extends BaseFragment implements
             .add(NotificationCenter.didLoadSendAsPeers)
             .add(NotificationCenter.closeChatActivity)
             .add(NotificationCenter.messagesDeleted)
+            .add(NotificationCenter.ayuMessageHistoryUpdated)
             .add(NotificationCenter.historyCleared)
             .add(NotificationCenter.messageReceivedByServer)
             .add(NotificationCenter.messageReceivedByAck)
@@ -3030,6 +3040,11 @@ public class ChatActivity extends BaseFragment implements
         }
 
         super.onFragmentCreate();
+
+        // AyuGram
+        if (dialog_id != 0) {
+            AyuMessagesController.getInstance(currentAccount).preloadDialogCache(dialog_id);
+        }
 
         if (chatMode == MODE_PINNED) {
             ArrayList<MessageObject> messageObjects = new ArrayList<>();
@@ -4016,6 +4031,9 @@ public class ChatActivity extends BaseFragment implements
                     }
                 } else if (id == report) {
                     ReportBottomSheet.openChat(ChatActivity.this);
+                } else if (id == ayu_deleted_messages) {
+                    // AyuGram
+                    presentFragment(new AyuDeletedMessagesActivity(dialog_id, getTopicId()));
                 } else if (id == star) {
                     for (int a = 0; a < 2; a++) {
                         for (int b = 0; b < selectedMessagesCanStarIds[a].size(); b++) {
@@ -4504,6 +4522,10 @@ public class ChatActivity extends BaseFragment implements
             }
             if (currentUser != null && currentUser.self && getDialogId() != UserObject.VERIFY) {
                 headerItem.lazilyAddSubItem(add_shortcut, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut));
+            }
+            // AyuGram
+            if (chatMode == MODE_DEFAULT && !isReport()) {
+                headerItem.lazilyAddSubItem(ayu_deleted_messages, R.drawable.msg_delete_auto, LocaleController.getString(R.string.AyuDeletedMessages));
             }
             if (!isTopic && !ChatObject.isMonoForum(currentChat)) {
                 clearHistoryItem = headerItem.lazilyAddSubItem(clear_history, R.drawable.msg_clear,
@@ -17432,7 +17454,7 @@ public class ChatActivity extends BaseFragment implements
         }
         updateFloatingTopicView();
         invalidateChatListViewTopPadding();
-        if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && !getMessagesController().ignoreSetOnline) {
+        if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && !getMessagesController().ignoreSetOnline && AyuGhostController.getInstance(currentAccount).shouldSendReadMessages()) {
             int scheduledRead = 0;
             if ((maxPositiveUnreadId != Integer.MIN_VALUE || maxNegativeUnreadId != Integer.MAX_VALUE)) {
                 int counterDecrement = 0;
@@ -23313,7 +23335,7 @@ public class ChatActivity extends BaseFragment implements
                 boolean scheduled = (Boolean) args[2];
                 int mode = (Integer) args[3];
                 if (mode != chatMode && chatMode != MODE_SAVED && chatMode != MODE_SUGGESTIONS) {
-                    if (chatMode != MODE_SCHEDULED && mode == MODE_SCHEDULED && !isPaused && LaunchActivity.getSafeLastFragment() == this && messagePreviewParams == null) {
+                    if (chatMode != MODE_SCHEDULED && mode == MODE_SCHEDULED && !isPaused && LaunchActivity.getSafeLastFragment() == this && messagePreviewParams == null && !AyuGhostController.getInstance(currentAccount).isUseScheduledMessages()) {
                         if (!arr.isEmpty() && arr.get(0).getId() < 0) {
                             openScheduledMessages(arr.get(0).getId(), arr.get(0).messageOwner != null && arr.get(0).messageOwner.video_processing_pending);
                         }
@@ -23607,6 +23629,11 @@ public class ChatActivity extends BaseFragment implements
             if (updated && chatAdapter != null) {
                 chatAdapter.notifyDataSetChanged(false);
             }
+        } else if (id == NotificationCenter.ayuMessageHistoryUpdated) {
+            // AyuGram
+            if (args.length == 0 || (args[0] instanceof Long && ((Long) args[0] == dialog_id || (Long) args[0] == 0L))) {
+                updateVisibleRows();
+            }
         } else if (id == NotificationCenter.messagesDeleted) {
             boolean scheduled = (Boolean) args[2];
             if (scheduled != (chatMode == MODE_SCHEDULED)) {
@@ -23642,7 +23669,7 @@ public class ChatActivity extends BaseFragment implements
                 scheduleNowDialog = null;
             }
             processDeletedMessages(markAsDeletedMessages, channelId, sent, !movedToScheduled);
-            if (movedToScheduled && chatMode != ChatActivity.MODE_SCHEDULED) {
+            if (movedToScheduled && chatMode != ChatActivity.MODE_SCHEDULED && !AyuGhostController.getInstance(currentAccount).isUseScheduledMessages()) {
                 getMessagesController().forceNoReload(dialog_id, ChatActivity.MODE_SCHEDULED);
                 openScheduledMessages(scheduledMessageId, true);
             } else if (chatMode == ChatActivity.MODE_SCHEDULED && update && conversion && LaunchActivity.getSafeLastFragment() == this && isFullyVisible && sentMessages != null && !sentMessages.isEmpty() && parentLayout != null) {
@@ -35964,6 +35991,19 @@ public class ChatActivity extends BaseFragment implements
             case OPTION_WELCOME_REVERT:
                 getMessagesController().revertWelcomeEphemeralMessage(selectedObject);
                 break;
+            case OPTION_AYU_EDIT_HISTORY: {
+                // AyuGram
+                if (selectedObject != null && getContext() != null) {
+                    new AyuEditHistorySheet(
+                        getContext(),
+                        currentAccount,
+                        selectedObject.getDialogId(),
+                        selectedObject.getRealId(),
+                        getResourceProvider()
+                    ).show();
+                }
+                break;
+            }
             case OPTION_SUGGESTION_ADD_OFFER:
             case OPTION_SUGGESTION_EDIT_PRICE: {
                 final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
@@ -47852,6 +47892,14 @@ public class ChatActivity extends BaseFragment implements
             items.add(getString(R.string.WelcomeMessageRevert));
             options.add(OPTION_WELCOME_REVERT);
             icons.add(R.drawable.outline_revert_24);
+        }
+
+        // AyuGram
+        if (selectedObject != null && selectedObject.getId() > 0
+                && AyuMessagesController.getInstance(currentAccount).hasEditHistory(selectedObject)) {
+            items.add(getString(R.string.AyuEditHistory));
+            options.add(OPTION_AYU_EDIT_HISTORY);
+            icons.add(R.drawable.menu_edited_stamp);
         }
     }
 

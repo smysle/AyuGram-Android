@@ -118,6 +118,10 @@ import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.ui.AyuGhostSettingsActivity;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
@@ -503,6 +507,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private ValueAnimator contactsAlphaAnimator;
     private ViewPage[] viewPages;
     private ActionBarMenuItem passcodeItem;
+    // AyuGram
+    private ActionBarMenuItem ghostItem;
     private ActionBarMenuItem downloadsItem;
     private DownloadProgressIcon downloadProgressIcon;
     private boolean downloadsItemVisible;
@@ -2854,6 +2860,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 .add(NotificationCenter.currentUserPremiumStatusChanged);
 
             observersGroup.addGlobal(NotificationCenter.didSetPasscode);
+            // AyuGram
+            observersGroup.addGlobal(NotificationCenter.ayuGhostModeChanged);
         }
         observersGroup
             .add(NotificationCenter.messagesDeleted)
@@ -3214,6 +3222,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             passcodeItem = menu.addItem(1, R.drawable.outline_header_lock_24);
             passcodeItem.setContentDescription(getString(R.string.AccDescrPasscodeLock));
+
+            // AyuGram
+            ghostItem = menu.addItem(5, R.drawable.msg_stories_stealth);
+            ghostItem.setContentDescription(getString(R.string.AyuGhostMode));
+            ghostItem.setOnLongClickListener(v -> {
+                presentFragment(new AyuGhostSettingsActivity());
+                return true;
+            });
 
             downloadsItem = menu.addItem(3, new ColorDrawable(Color.TRANSPARENT));
             downloadsItem.addView(downloadProgressIcon = new DownloadProgressIcon(currentAccount, context));
@@ -3870,6 +3886,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 } else if (id == 3) {
                     showSearch(true, true, true);
                     fragmentSearchFieldWatcher.toggleSearch(true);
+                } else if (id == 5) {
+                    // AyuGram
+                    AyuGhostController.getInstance(currentAccount).toggleGhostMode();
+                    checkUi_itemGhostVisibility();
                 } else if (id == 11) {
                     openAccountSelector(switchItem);
                 } else if (id == add_to_folder) {
@@ -9744,12 +9764,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
-        if (getMessagesController().isForum(did) || getMessagesController().isMonoForumWithManageRights(did)) {
-            getMessagesController().markAllTopicsAsRead(did);
-        }
+        // AyuGram
+        AyuGhostController.getInstance(currentAccount).runWithReadBypass(() -> {
+            if (getMessagesController().isForum(did) || getMessagesController().isMonoForumWithManageRights(did)) {
+                getMessagesController().markAllTopicsAsRead(did);
+            }
 
-        getMessagesController().markMentionsAsRead(did, 0);
-        getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
+            getMessagesController().markMentionsAsRead(did, 0);
+            getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
+        });
 
         if (selectedDialogIndex >= 0) {
             frozenDialogsList.remove(selectedDialogIndex);
@@ -9786,15 +9809,18 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 viewPages[0].updateList(false);
             }
         }
-        for (int i = 0; i < dialogs.size(); i++) {
-            long did = dialogs.get(i).id;
-            TLRPC.Dialog dialog = dialogs.get(i);
-            if (getMessagesController().isForum(did) || getMessagesController().isMonoForumWithManageRights(did)) {
-                getMessagesController().markAllTopicsAsRead(did);
+        // AyuGram
+        AyuGhostController.getInstance(currentAccount).runWithReadBypass(() -> {
+            for (int i = 0; i < dialogs.size(); i++) {
+                long did = dialogs.get(i).id;
+                TLRPC.Dialog dialog = dialogs.get(i);
+                if (getMessagesController().isForum(did) || getMessagesController().isMonoForumWithManageRights(did)) {
+                    getMessagesController().markAllTopicsAsRead(did);
+                }
+                getMessagesController().markMentionsAsRead(did, 0);
+                getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
             }
-            getMessagesController().markMentionsAsRead(did, 0);
-            getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
-        }
+        });
     }
 
     private void performDeleteOrClearDialogAction(int action, long selectedDialog, TLRPC.Chat chat, boolean isBot, boolean revoke) {
@@ -10862,6 +10888,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateVisibleRows(MessagesController.UPDATE_MASK_SEND_STATE);
         } else if (id == NotificationCenter.didSetPasscode) {
             checkUi_itemPasscodeVisibility();
+        } else if (id == NotificationCenter.ayuGhostModeChanged) {
+            // AyuGram
+            checkUi_itemGhostVisibility();
         } else if (id == NotificationCenter.needReloadRecentDialogsSearch) {
             if (searchViewPager != null && searchViewPager.dialogsSearchAdapter != null) {
                 searchViewPager.dialogsSearchAdapter.loadRecentSearch();
@@ -13658,6 +13687,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
             });
         });
+        // AyuGram
+        if (AyuConfig.getSettings().getShowGhostToggleInDrawer()) {
+            final AyuGhostController ghost = AyuGhostController.getInstance(currentAccount);
+            io.addChecked(
+                ghost.isUiMasterSwitchChecked(),
+                R.drawable.msg_stories_stealth,
+                getString(R.string.AyuGhostMode),
+                ghost::toggleGhostMode,
+                () -> presentFragment(new AyuGhostSettingsActivity())
+            );
+        }
         io.addGap();
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
@@ -14028,6 +14068,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         checkUi_itemDownloadsVisibility();
         checkUi_itemSpeedVisibility();
         checkUi_itemPasscodeVisibility();
+        checkUi_itemGhostVisibility();
         checkUi_itemSearchVisibility();
     }
 
@@ -14058,6 +14099,23 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
         final float factor = factor0 * factor1 * factor2 * factor3;
         FragmentFloatingButton.setAnimatedVisibility(passcodeItem, factor);
+    }
+
+    // AyuGram
+    private void checkUi_itemGhostVisibility() {
+        if (ghostItem == null) {
+            return;
+        }
+        final AyuGhostController ghost = AyuGhostController.getInstance(currentAccount);
+        final boolean isGhostActive = ghost.isGhostModeActive();
+        final boolean showToggle = AyuConfig.getSettings().getShowGhostToggleInDrawer();
+        final float factor0 = (isGhostActive || showToggle) ? 1 : 0;
+        final float factor1 = 1f - animatorSearchVisible.getFloatValue();
+        final float factor2 = 1f - getRightSlidingProgress();
+        final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
+        final float factor = factor0 * factor1 * factor2 * factor3;
+        FragmentFloatingButton.setAnimatedVisibility(ghostItem, factor);
+        ghostItem.setIconColor(getThemedColor(isGhostActive ? Theme.key_windowBackgroundWhiteBlueIcon : Theme.key_actionBarDefaultIcon));
     }
 
     private void checkUi_itemDownloadsVisibility() {
