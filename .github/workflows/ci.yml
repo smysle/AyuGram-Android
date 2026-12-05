@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_apk:
+        description: "Also compile the Android APK"
+        type: boolean
+        default: true
+      abis:
+        description: "Comma-separated ABI list for APK compilation"
+        type: string
+        default: "arm64-v8a"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ayu-core-test:
+    name: AyuCore JVM Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Initialize Gradle-referenced submodules (media3 & jlatexmath)
+        run: |
+          git submodule sync -- TMessagesProj_Modules/media TMessagesProj_Modules/jlatexmath
+          git submodule update --init --depth 1 TMessagesProj_Modules/media TMessagesProj_Modules/jlatexmath
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept preinstalled Android SDK licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+
+      - name: Run AyuCore unit & golden-vector tests
+        run: ./gradlew :AyuCore:test --stacktrace
+
+      - name: Upload test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayu-core-test-report
+          path: AyuCore/build/reports/tests/test/
+
+  detect-apk-changes:
+    name: Detect App / Native Changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      should_build_apk: ${{ steps.filter.outputs.should_build_apk }}
+    steps:
+      - name: Checkout PR diff base
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check changed paths
+        id: filter
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          echo "$CHANGED"
+          if echo "$CHANGED" | grep -Eq '^(TMessagesProj_AppAyu/|TMessagesProj/|AyuCore/|build\.gradle$|settings\.gradle$|gradle\.properties$)'; then
+            echo "should_build_apk=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build_apk=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-apk-arm64:
+    name: Build Android APK (${{ inputs.abis || 'arm64-v8a' }})
+    needs: [ayu-core-test, detect-apk-changes]
+    if: >-
+      always() &&
+      needs.ayu-core-test.result == 'success' &&
+      (
+        (github.event_name == 'workflow_dispatch' && inputs.build_apk != false) ||
+        (github.event_name == 'pull_request' && needs.detect-apk-changes.outputs.should_build_apk == 'true')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk/* /opt/ghc /usr/local/share/boost || true
+          df -h
+
+      - name: Checkout repository with shallow submodules
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Initialize submodules (shallow)
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK 36, NDK 27.2.12479018, and CMake 3.22.1
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-android-${{ inputs.abis || 'arm64-v8a' }}-${{ hashFiles('TMessagesProj/jni/CMakeLists.txt') }}
+          restore-keys: |
+            ccache-android-${{ inputs.abis || 'arm64-v8a' }}-
+
+      - name: Install ccache
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ccache
+          ccache --max-size=2G || true
+
+      - name: Assemble Debug APK
+        env:
+          CCACHE_DIR: ${{ runner.home }}/.ccache
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          ABIS="${{ inputs.abis || 'arm64-v8a' }}"
+          ./gradlew :TMessagesProj_AppAyu:assembleAfatDebug \
+            -PayuAbis="$ABIS" \
+            --stacktrace
+
+      - name: Verify built APK metadata and native libraries
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          APK=$(find TMessagesProj_AppAyu/build/outputs/apk/afat/debug -name '*.apk' | head -n 1)
+          test -n "$APK"
+          echo "Built APK: $APK"
+          "$AAPT2" dump badging "$APK" | head -n 40
+          unzip -l "$APK" | grep -E 'lib/.*/libtmessages.*\.so'
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayugram-android-debug-${{ inputs.abis || 'arm64-v8a' }}
+          path: TMessagesProj_AppAyu/build/outputs/apk/afat/debug/*.apk
+          retention-days: 7
