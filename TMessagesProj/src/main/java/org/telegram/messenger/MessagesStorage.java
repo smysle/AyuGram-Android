@@ -82,6 +82,9 @@ import java.util.function.Consumer;
 
 import me.vkryl.core.BitwiseUtils;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.data.AyuMessagesController;
+
 public class MessagesStorage extends BaseController {
 
     private DispatchQueue2 storageQueue;
@@ -15411,15 +15414,108 @@ public class MessagesStorage extends BaseController {
                 cursor.dispose();
                 cursor = null;
                 if (!dialogs.isEmpty()) {
-                    for (int a = 0, N = dialogs.size(); a < N; a++) {
-                        long dialogId = dialogs.keyAt(a);
-                        ArrayList<Integer> mids = dialogs.valueAt(a);
-                        AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, mids, 0L, false));
-                        updateDialogsWithReadMessagesInternal(mids, null, null, null, null);
-                        markMessagesAsDeletedInternal(dialogId, mids, true, 0, 0);
-                        updateDialogsWithDeletedMessagesInternal(dialogId, 0, mids, null);
+                    if (AyuConfig.getSettings().getSaveDeletedMessages()) {
+                        // AyuGram: preserve recalled secret chat messages instead of silently deleting them
+                        AndroidUtilities.runOnUIThread(() -> getNotificationsController().removeDeletedMessagesFromNotifications(dialogs, false));
+                        for (int a = 0, N = dialogs.size(); a < N; a++) {
+                            long dialogId = dialogs.keyAt(a);
+                            ArrayList<Integer> mids = dialogs.valueAt(a);
+                            LongSparseArray<ArrayList<Integer>> reallyDeleted = new LongSparseArray<>();
+                            LongSparseArray<ArrayList<Integer>> preserved = new LongSparseArray<>();
+                            ArrayList<Long> updatedDialogs = markMessagesAsDeletedInternal(dialogId, mids, true, 0, 0, true, reallyDeleted, preserved);
+                            ArrayList<Integer> reallyDeletedMids = collectAllDialogMapIds(reallyDeleted);
+                            if (!reallyDeletedMids.isEmpty()) {
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    getMessagesController().markDialogMessageAsDeleted(dialogId, reallyDeletedMids);
+                                    for (int i = 0, size = reallyDeletedMids.size(); i < size; i++) {
+                                        MessageObject obj = getMessagesController().dialogMessagesByIds.get(reallyDeletedMids.get(i));
+                                        if (obj != null) {
+                                            obj.deleted = true;
+                                        }
+                                    }
+                                    getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, reallyDeletedMids, 0L, false);
+                                });
+                            }
+                            if (!reallyDeletedMids.isEmpty() || (updatedDialogs != null && !updatedDialogs.isEmpty())) {
+                                updateDialogsWithDeletedMessagesInternal(dialogId, 0, reallyDeletedMids, updatedDialogs);
+                            }
+                        }
+                    } else {
+                        for (int a = 0, N = dialogs.size(); a < N; a++) {
+                            long dialogId = dialogs.keyAt(a);
+                            ArrayList<Integer> mids = dialogs.valueAt(a);
+                            AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, mids, 0L, false));
+                            updateDialogsWithReadMessagesInternal(mids, null, null, null, null);
+                            markMessagesAsDeletedInternal(dialogId, mids, true, 0, 0);
+                            updateDialogsWithDeletedMessagesInternal(dialogId, 0, mids, null);
+                        }
                     }
                 }
+            } catch (Exception e) {
+                checkSQLException(e);
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+            }
+        });
+    }
+
+    // AyuGram: preserve secret chat history when remote partner sends FlushHistory
+    public void preserveEncryptedHistoryOnRemoteFlush(long dialogId) {
+        storageQueue.postRunnable(() -> {
+            SQLiteCursor cursor = null;
+            try {
+                long currentUser = getUserConfig().getClientUserId();
+                AyuMessagesController ayuController = AyuMessagesController.getInstance(currentAccount);
+                ArrayList<TLRPC.Message> preservedMessages = new ArrayList<>();
+                ArrayList<Integer> preservedMids = new ArrayList<>();
+
+                cursor = database.queryFinalized(String.format(Locale.US, "SELECT mid, data FROM messages_v2 WHERE uid = %d", dialogId));
+                while (cursor.next()) {
+                    int mid = cursor.intValue(0);
+                    NativeByteBuffer data = cursor.byteBufferValue(1);
+                    if (data != null) {
+                        TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                        if (message != null) {
+                            message.readAttachPath(data, currentUser);
+                            if (message.dialog_id == 0) {
+                                message.dialog_id = dialogId;
+                            }
+                            if (message.id == 0) {
+                                message.id = mid;
+                            }
+                        }
+                        data.reuse();
+                        if (message != null && ayuController.shouldPreserveDeletedMessage(dialogId, message)) {
+                            preservedMessages.add(message);
+                            preservedMids.add(mid);
+                        }
+                    }
+                }
+                cursor.dispose();
+                cursor = null;
+
+                if (!preservedMessages.isEmpty()) {
+                    ayuController.onMessagesDeletedRemote(dialogId, preservedMessages);
+                    String preservedIdsStr = TextUtils.join(",", preservedMids);
+                    database.executeFast(String.format(Locale.US, "UPDATE messages_v2 SET read_state = read_state | 3 WHERE uid = %d AND mid IN(%s)", dialogId, preservedIdsStr)).stepThis().dispose();
+                }
+                database.executeFast(String.format(Locale.US, "UPDATE dialogs SET unread_count = 0, unread_count_i = 0 WHERE did = %d", dialogId)).stepThis().dispose();
+                resetAllUnreadCounters(false);
+
+                AndroidUtilities.runOnUIThread(() -> {
+                    TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
+                    if (dialog != null) {
+                        dialog.unread_count = 0;
+                    }
+                    getNotificationsController().processReadMessages(null, dialogId, 0, Integer.MAX_VALUE, false);
+                    LongSparseIntArray dialogsToUpdate = new LongSparseIntArray(1);
+                    dialogsToUpdate.put(dialogId, 0);
+                    getNotificationsController().processDialogsUpdateRead(dialogsToUpdate);
+                    getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+                    getNotificationCenter().postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, dialogId);
+                });
             } catch (Exception e) {
                 checkSQLException(e);
             } finally {
@@ -15465,19 +15561,34 @@ public class MessagesStorage extends BaseController {
     }
 
     private ArrayList<Long> markMessagesAsDeletedInternal(long dialogId, ArrayList<Integer> messages, boolean deleteFiles, int mode, int threadMessageId) {
+        return markMessagesAsDeletedInternal(dialogId, messages, deleteFiles, mode, threadMessageId, false, null, null);
+    }
+
+    private ArrayList<Long> markMessagesAsDeletedInternal(
+            long dialogId,
+            ArrayList<Integer> messages,
+            boolean deleteFiles,
+            int mode,
+            int threadMessageId,
+            boolean isRemoteRecall,
+            LongSparseArray<ArrayList<Integer>> outReallyDeleted,
+            LongSparseArray<ArrayList<Integer>> outPreserved
+    ) {
         SQLiteCursor cursor = null;
         SQLitePreparedStatement state = null;
         try {
-            if (getUserConfig().getClientUserId() == dialogId) {
-                database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid IN(%s)", TextUtils.join(",", messages))).stepThis().dispose();
-            }
             ArrayList<Long> dialogsIds = new ArrayList<>();
             final boolean scheduled = mode == ChatActivity.MODE_SCHEDULED;
             final boolean quickReplies = mode == ChatActivity.MODE_QUICK_REPLIES;
             final boolean welcomeMessages = mode == ChatActivity.MODE_WELCOME_MESSAGES;
+            final boolean ayuPreserveRemote = isRemoteRecall && !scheduled && !quickReplies && !welcomeMessages && AyuConfig.getSettings().getSaveDeletedMessages();
+            if (!ayuPreserveRemote && getUserConfig().getClientUserId() == dialogId) {
+                database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid IN(%s)", TextUtils.join(",", messages))).stepThis().dispose();
+            }
             if (welcomeMessages) {
                 String ids = TextUtils.join(",", messages);
                 database.executeFast(String.format(Locale.US, "DELETE FROM welcome_messages WHERE mid IN(%s) AND dialog_id = %d", ids, dialogId)).stepThis().dispose();
+                addIdsToDialogMap(outReallyDeleted, dialogId, messages);
             } else if (quickReplies) {
                 String ids = TextUtils.join(",", messages);
 
@@ -15502,6 +15613,7 @@ public class MessagesStorage extends BaseController {
 //                cursor.dispose();
 //                cursor = null;
                 database.executeFast(String.format(Locale.US, "DELETE FROM quick_replies_messages WHERE mid IN(%s) AND topic_id = %d", ids, threadMessageId)).stepThis().dispose();
+                addIdsToDialogMap(outReallyDeleted, dialogId, messages);
 //                for (int a = 0, N = dialogsToUpdate.size(); a < N; a++) {
 //                    long type = dialogsToUpdate.keyAt(a);
 //                    ArrayList<Long> topicIds = dialogsToUpdate.valueAt(a);
@@ -15532,6 +15644,7 @@ public class MessagesStorage extends BaseController {
                 for (int a = 0, N = dialogsToUpdate.size(); a < N; a++) {
                     broadcastScheduledMessagesChange(dialogsToUpdate.get(a));
                 }
+                addIdsToDialogMap(outReallyDeleted, dialogId, messages);
             } else {
                 long currentUser = getUserConfig().getClientUserId();
 
@@ -15547,6 +15660,15 @@ public class MessagesStorage extends BaseController {
                 ArrayList<Pair<Long, Integer>> idsToDelete = new ArrayList<>();
                 ArrayList<TopicsController.TopicUpdate> topicUpdatesInUi = null;
                 ArrayList<TLRPC.Message> deletedMessages = currentUser == dialogId || dialogId == 0 ? new ArrayList<>() : null;
+
+                // AyuGram: partition structures for remote recall preservation
+                final AyuMessagesController ayuController = ayuPreserveRemote ? AyuMessagesController.getInstance(currentAccount) : null;
+                final LongSparseArray<ArrayList<TLRPC.Message>> preservedMessagesByDialog = ayuPreserveRemote ? new LongSparseArray<>() : null;
+                final LongSparseArray<ArrayList<Integer>> preservedIdsByDialog = ayuPreserveRemote ? new LongSparseArray<>() : null;
+                final LongSparseArray<HashSet<Integer>> preservedIdSetByDialog = ayuPreserveRemote ? new LongSparseArray<>() : null;
+                final LongSparseArray<ArrayList<Integer>> reallyDeleteByDialog = ayuPreserveRemote ? new LongSparseArray<>() : null;
+                final ArrayList<Integer> reallyDeleteAllIds = ayuPreserveRemote ? new ArrayList<>() : null;
+                final HashSet<Integer> ayuFoundMids = ayuPreserveRemote ? new HashSet<>() : null;
 
                 if (dialogId != 0) {
                     cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, data, read_state, out, mention, mid FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, dialogId));
@@ -15581,31 +15703,73 @@ public class MessagesStorage extends BaseController {
                                 }
                             }
                         }
-                        if (!DialogObject.isEncryptedDialog(did) && !deleteFiles && did != currentUser) {
+                        if (!ayuPreserveRemote && !DialogObject.isEncryptedDialog(did) && !deleteFiles && did != currentUser) {
                             continue;
                         }
                         NativeByteBuffer data = cursor.byteBufferValue(1);
                         if (data != null) {
                             TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                            message.readAttachPath(data, currentUser);
-                            if (deletedMessages != null) {
-                                deletedMessages.add(message);
+                            if (message != null) {
+                                message.readAttachPath(data, currentUser);
                             }
                             data.reuse();
-                            if (DialogObject.isEncryptedDialog(did) || deleteFiles) {
-                                addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
-                            }
-
-                            if (did == currentUser) {
-                                long savedDialogId = MessageObject.getSavedDialogId(currentUser, message);
-                                if (savedDialogId != 0) {
-                                    ArrayList<Integer> mids2 = savedMessagesByDialogs.get(savedDialogId);
-                                    if (mids2 == null) {
-                                        mids2 = new ArrayList<>();
-                                        savedMessagesByDialogs.put(savedDialogId, mids2);
+                            if (ayuPreserveRemote) {
+                                ayuFoundMids.add(mid);
+                                if (message != null) {
+                                    if (message.dialog_id == 0) {
+                                        message.dialog_id = did;
                                     }
-                                    mids2.add(mid);
+                                    if (message.id == 0) {
+                                        message.id = mid;
+                                    }
                                 }
+                                if (message != null && ayuController.shouldPreserveDeletedMessage(did, message)) {
+                                    ArrayList<TLRPC.Message> preservedList = preservedMessagesByDialog.get(did);
+                                    if (preservedList == null) {
+                                        preservedList = new ArrayList<>();
+                                        preservedMessagesByDialog.put(did, preservedList);
+                                    }
+                                    preservedList.add(message);
+                                    addIdToDialogMap(preservedIdsByDialog, did, mid);
+                                    HashSet<Integer> preservedSet = preservedIdSetByDialog.get(did);
+                                    if (preservedSet == null) {
+                                        preservedSet = new HashSet<>();
+                                        preservedIdSetByDialog.put(did, preservedSet);
+                                    }
+                                    preservedSet.add(mid);
+                                    continue;
+                                } else {
+                                    addIdToDialogMap(reallyDeleteByDialog, did, mid);
+                                    if (!reallyDeleteAllIds.contains(mid)) {
+                                        reallyDeleteAllIds.add(mid);
+                                    }
+                                }
+                            }
+                            if (message != null) {
+                                if (deletedMessages != null && (!ayuPreserveRemote || DialogObject.isEncryptedDialog(did) || deleteFiles || did == currentUser)) {
+                                    deletedMessages.add(message);
+                                }
+                                if (DialogObject.isEncryptedDialog(did) || deleteFiles) {
+                                    addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                                }
+
+                                if (did == currentUser) {
+                                    long savedDialogId = MessageObject.getSavedDialogId(currentUser, message);
+                                    if (savedDialogId != 0) {
+                                        ArrayList<Integer> mids2 = savedMessagesByDialogs.get(savedDialogId);
+                                        if (mids2 == null) {
+                                            mids2 = new ArrayList<>();
+                                            savedMessagesByDialogs.put(savedDialogId, mids2);
+                                        }
+                                        mids2.add(mid);
+                                    }
+                                }
+                            }
+                        } else if (ayuPreserveRemote) {
+                            ayuFoundMids.add(mid);
+                            addIdToDialogMap(reallyDeleteByDialog, did, mid);
+                            if (!reallyDeleteAllIds.contains(mid)) {
+                                reallyDeleteAllIds.add(mid);
                             }
                         }
                     }
@@ -15629,19 +15793,71 @@ public class MessagesStorage extends BaseController {
                         long topicId = 0;
                         unknownMessagesInTopics.remove((Integer) mid);
 
+                        boolean ayuPreservedTopicMsg = false;
+                        if (ayuPreserveRemote) {
+                            HashSet<Integer> preservedSet = preservedIdSetByDialog.get(did);
+                            ayuPreservedTopicMsg = preservedSet != null && preservedSet.contains(mid);
+                        }
+
                         NativeByteBuffer data = cursor.byteBufferValue(1);
                         if (data != null) {
                             TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                            message.readAttachPath(data, getUserConfig().clientUserId);
-                            data.reuse();
-                            addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
-                            if (message.action instanceof TLRPC.TL_messageActionTopicCreate) {
-                                if (topicsToDelete == null) {
-                                    topicsToDelete = new ArrayList<>();
-                                }
-                                topicsToDelete.add(TopicKey.of(did, message.id));
+                            if (message != null) {
+                                message.readAttachPath(data, getUserConfig().clientUserId);
                             }
-                            topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(did));
+                            data.reuse();
+                            if (ayuPreserveRemote && !ayuFoundMids.contains(mid)) {
+                                ayuFoundMids.add(mid);
+                                if (message != null) {
+                                    if (message.dialog_id == 0) {
+                                        message.dialog_id = did;
+                                    }
+                                    if (message.id == 0) {
+                                        message.id = mid;
+                                    }
+                                }
+                                if (message != null && ayuController.shouldPreserveDeletedMessage(did, message)) {
+                                    ayuPreservedTopicMsg = true;
+                                    ArrayList<TLRPC.Message> preservedList = preservedMessagesByDialog.get(did);
+                                    if (preservedList == null) {
+                                        preservedList = new ArrayList<>();
+                                        preservedMessagesByDialog.put(did, preservedList);
+                                    }
+                                    preservedList.add(message);
+                                    addIdToDialogMap(preservedIdsByDialog, did, mid);
+                                    HashSet<Integer> preservedSet = preservedIdSetByDialog.get(did);
+                                    if (preservedSet == null) {
+                                        preservedSet = new HashSet<>();
+                                        preservedIdSetByDialog.put(did, preservedSet);
+                                    }
+                                    preservedSet.add(mid);
+                                } else {
+                                    addIdToDialogMap(reallyDeleteByDialog, did, mid);
+                                    if (!reallyDeleteAllIds.contains(mid)) {
+                                        reallyDeleteAllIds.add(mid);
+                                    }
+                                    addIdToDialogMap(messagesByDialogs, did, mid);
+                                }
+                            }
+                            if (message != null) {
+                                if (!ayuPreservedTopicMsg) {
+                                    addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                                    if (message.action instanceof TLRPC.TL_messageActionTopicCreate) {
+                                        if (topicsToDelete == null) {
+                                            topicsToDelete = new ArrayList<>();
+                                        }
+                                        topicsToDelete.add(TopicKey.of(did, message.id));
+                                    }
+                                }
+                                topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(did));
+                            }
+                        } else if (ayuPreserveRemote && !ayuFoundMids.contains(mid)) {
+                            ayuFoundMids.add(mid);
+                            addIdToDialogMap(reallyDeleteByDialog, did, mid);
+                            if (!reallyDeleteAllIds.contains(mid)) {
+                                reallyDeleteAllIds.add(mid);
+                            }
+                            addIdToDialogMap(messagesByDialogs, did, mid);
                         }
                         if (topicId != 0) {
                             TopicKey topicKey = TopicKey.of(did, topicId);
@@ -15652,7 +15868,9 @@ public class MessagesStorage extends BaseController {
                                 count = new int[3];
                                 topicsMessagesToUpdate.put(topicKey, count);
                             }
-                            count[2]++;
+                            if (!ayuPreservedTopicMsg) {
+                                count[2]++;
+                            }
                             if (cursor.intValue(3) == 0) {
                                 if (read_state < 2) {
                                     count[1]++;
@@ -15669,50 +15887,107 @@ public class MessagesStorage extends BaseController {
                 cursor.dispose();
                 cursor = null;
 
-                database.beginTransaction();
-                for (int i = 0; i < 5; i++) {
-                    if (i == 0) {
-                        if (dialogId != 0) {
-                            state = getMessagesStorage().getDatabase().executeFast("UPDATE messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?) AND +uid = ?");
-                        } else {
-                            state = getMessagesStorage().getDatabase().executeFast("UPDATE messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?) AND is_channel = 0");
+                // AyuGram: finalize partition, persist preserved messages, and mark preserved rows read
+                String ayuReallyDeleteAllIdsStr = null;
+                if (ayuPreserveRemote) {
+                    for (int i = 0, size = messages.size(); i < size; i++) {
+                        Integer reqMid = messages.get(i);
+                        if (reqMid != null && ayuFoundMids.add(reqMid)) {
+                            if (!reallyDeleteAllIds.contains(reqMid)) {
+                                reallyDeleteAllIds.add(reqMid);
+                            }
+                            addIdToDialogMap(outReallyDeleted, dialogId, reqMid);
                         }
-                    } else if (i == 1) {
-                        if (dialogId != 0) {
-                            state = getMessagesStorage().getDatabase().executeFast("UPDATE scheduled_messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?) AND uid = ?");
-                        } else {
-                            state = getMessagesStorage().getDatabase().executeFast("UPDATE scheduled_messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?)");
-                        }
-                    } else if (i == 2) {
-                        state = getMessagesStorage().getDatabase().executeFast("UPDATE quick_replies_messages SET replydata = ? WHERE reply_to_message_id IN(?)");
-                    } else if (i == 3) {
-                        state = getMessagesStorage().getDatabase().executeFast("UPDATE welcome_messages SET replydata = ? WHERE reply_to_message_id IN(?) AND dialog_id = ?");
-                    } else {
-                        if (dialogId == 0) {
-                            continue;
-                        }
-                        state = getMessagesStorage().getDatabase().executeFast("UPDATE messages_topics SET replydata = ? WHERE reply_to_message_id IN(?) AND +uid = ?");
                     }
-                    TLRPC.TL_messageEmpty emptyMessage = new TLRPC.TL_messageEmpty();
-                    NativeByteBuffer data = new NativeByteBuffer(emptyMessage.getObjectSize());
-                    emptyMessage.serializeToStream(data);
-
-                    state.requery();
-                    state.bindByteBuffer(1, data);
-                    state.bindString(2, ids);
-                    if (dialogId != 0 && i != 2) {
-                        state.bindLong(3, dialogId);
+                    if (outReallyDeleted != null) {
+                        for (int a = 0, N = reallyDeleteByDialog.size(); a < N; a++) {
+                            addIdsToDialogMap(outReallyDeleted, reallyDeleteByDialog.keyAt(a), reallyDeleteByDialog.valueAt(a));
+                        }
                     }
-                    state.step();
-                    state.dispose();
-                    state = null;
-                    database.commitTransaction();
-                    data.reuse();
+                    if (outPreserved != null) {
+                        for (int a = 0, N = preservedIdsByDialog.size(); a < N; a++) {
+                            addIdsToDialogMap(outPreserved, preservedIdsByDialog.keyAt(a), preservedIdsByDialog.valueAt(a));
+                        }
+                    }
+                    for (int a = 0, N = preservedMessagesByDialog.size(); a < N; a++) {
+                        long did = preservedMessagesByDialog.keyAt(a);
+                        ArrayList<TLRPC.Message> preservedList = preservedMessagesByDialog.valueAt(a);
+                        if (preservedList != null && !preservedList.isEmpty()) {
+                            ayuController.onMessagesDeletedRemote(did, preservedList);
+                        }
+                    }
+                    for (int a = 0, N = preservedIdsByDialog.size(); a < N; a++) {
+                        long did = preservedIdsByDialog.keyAt(a);
+                        ArrayList<Integer> pIds = preservedIdsByDialog.valueAt(a);
+                        if (pIds != null && !pIds.isEmpty()) {
+                            String pIdsStr = TextUtils.join(",", pIds);
+                            database.executeFast(String.format(Locale.US, "UPDATE messages_v2 SET read_state = read_state | 3 WHERE uid = %d AND mid IN(%s)", did, pIdsStr)).stepThis().dispose();
+                            database.executeFast(String.format(Locale.US, "UPDATE messages_topics SET read_state = read_state | 3 WHERE uid = %d AND mid IN(%s)", did, pIdsStr)).stepThis().dispose();
+                        }
+                    }
+                    if (!reallyDeleteAllIds.isEmpty()) {
+                        ayuReallyDeleteAllIdsStr = TextUtils.join(",", reallyDeleteAllIds);
+                        if (currentUser == dialogId) {
+                            database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid IN(%s)", ayuReallyDeleteAllIdsStr)).stepThis().dispose();
+                        }
+                    }
+                } else {
+                    addIdsToDialogMap(outReallyDeleted, dialogId, messages);
                 }
 
-                deleteFromDownloadQueue(idsToDelete, true);
-                AndroidUtilities.runOnUIThread(() -> getFileLoader().cancelLoadFiles(namesToDelete));
-                getFileLoader().deleteFiles(filesToDelete, 0);
+                if (!ayuPreserveRemote || ayuReallyDeleteAllIdsStr != null) {
+                    String replyDeleteIds = ayuPreserveRemote ? ayuReallyDeleteAllIdsStr : ids;
+                    database.beginTransaction();
+                    for (int i = 0; i < 5; i++) {
+                        if (i == 0) {
+                            if (dialogId != 0) {
+                                state = getMessagesStorage().getDatabase().executeFast("UPDATE messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?) AND +uid = ?");
+                            } else {
+                                state = getMessagesStorage().getDatabase().executeFast("UPDATE messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?) AND is_channel = 0");
+                            }
+                        } else if (i == 1) {
+                            if (dialogId != 0) {
+                                state = getMessagesStorage().getDatabase().executeFast("UPDATE scheduled_messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?) AND uid = ?");
+                            } else {
+                                state = getMessagesStorage().getDatabase().executeFast("UPDATE scheduled_messages_v2 SET replydata = ? WHERE reply_to_message_id IN(?)");
+                            }
+                        } else if (i == 2) {
+                            state = getMessagesStorage().getDatabase().executeFast("UPDATE quick_replies_messages SET replydata = ? WHERE reply_to_message_id IN(?)");
+                        } else if (i == 3) {
+                            state = getMessagesStorage().getDatabase().executeFast("UPDATE welcome_messages SET replydata = ? WHERE reply_to_message_id IN(?) AND dialog_id = ?");
+                        } else {
+                            if (dialogId == 0) {
+                                continue;
+                            }
+                            state = getMessagesStorage().getDatabase().executeFast("UPDATE messages_topics SET replydata = ? WHERE reply_to_message_id IN(?) AND +uid = ?");
+                        }
+                        TLRPC.TL_messageEmpty emptyMessage = new TLRPC.TL_messageEmpty();
+                        NativeByteBuffer data = new NativeByteBuffer(emptyMessage.getObjectSize());
+                        emptyMessage.serializeToStream(data);
+
+                        state.requery();
+                        state.bindByteBuffer(1, data);
+                        state.bindString(2, replyDeleteIds);
+                        if (dialogId != 0 && i != 2) {
+                            state.bindLong(3, dialogId);
+                        }
+                        state.step();
+                        state.dispose();
+                        state = null;
+                        database.commitTransaction();
+                        data.reuse();
+                    }
+                }
+
+                if (!idsToDelete.isEmpty()) {
+                    deleteFromDownloadQueue(idsToDelete, true);
+                }
+                if (!namesToDelete.isEmpty()) {
+                    AndroidUtilities.runOnUIThread(() -> getFileLoader().cancelLoadFiles(namesToDelete));
+                }
+                if (!filesToDelete.isEmpty()) {
+                    getFileLoader().deleteFiles(filesToDelete, 0);
+                }
 
                 for (int a = 0; a < dialogsToUpdate.size(); a++) {
                     long did = dialogsToUpdate.keyAt(a);
@@ -15836,136 +16111,144 @@ public class MessagesStorage extends BaseController {
                         cursor.dispose();
                         cursor = null;
                     }
-                    database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM widget_state WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM widget_heights WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    if (unknownMessages.isEmpty()) {
-                        cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, type FROM media_v4 WHERE mid IN(%s) AND uid = %d", ids, did));
-                        SparseArray<LongSparseArray<Integer>> mediaCounts = null;
-                        while (cursor.next()) {
-                            long uid = cursor.longValue(0);
-                            int type = cursor.intValue(1);
-                            if (mediaCounts == null) {
-                                mediaCounts = new SparseArray<>();
+                    String keyboardIdsSql = ayuPreserveRemote ? idsStr : ids;
+                    database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard WHERE mid IN(%s) AND uid = %d", keyboardIdsSql, did)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard_topics WHERE mid IN(%s) AND uid = %d", keyboardIdsSql, did)).stepThis().dispose();
+
+                    ArrayList<Integer> deleteMidsForDialog = ayuPreserveRemote ? reallyDeleteByDialog.get(did) : mids;
+                    if (!ayuPreserveRemote || (deleteMidsForDialog != null && !deleteMidsForDialog.isEmpty())) {
+                        String deleteIdsSql = ayuPreserveRemote ? TextUtils.join(",", deleteMidsForDialog) : ids;
+                        database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM widget_state WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM widget_heights WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did)).stepThis().dispose();
+                        if (unknownMessages.isEmpty()) {
+                            cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, type FROM media_v4 WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did));
+                            SparseArray<LongSparseArray<Integer>> mediaCounts = null;
+                            while (cursor.next()) {
+                                long uid = cursor.longValue(0);
+                                int type = cursor.intValue(1);
+                                if (mediaCounts == null) {
+                                    mediaCounts = new SparseArray<>();
+                                }
+                                LongSparseArray<Integer> counts = mediaCounts.get(type);
+                                Integer count;
+                                if (counts == null) {
+                                    counts = new LongSparseArray<>();
+                                    count = 0;
+                                    mediaCounts.put(type, counts);
+                                } else {
+                                    count = counts.get(uid);
+                                }
+                                if (count == null) {
+                                    count = 0;
+                                }
+                                count++;
+                                counts.put(uid, count);
                             }
-                            LongSparseArray<Integer> counts = mediaCounts.get(type);
-                            Integer count;
-                            if (counts == null) {
-                                counts = new LongSparseArray<>();
-                                count = 0;
-                                mediaCounts.put(type, counts);
-                            } else {
-                                count = counts.get(uid);
-                            }
-                            if (count == null) {
-                                count = 0;
-                            }
-                            count++;
-                            counts.put(uid, count);
-                        }
-                        cursor.dispose();
-                        cursor = null;
-                        if (mediaCounts != null) {
-                            state = database.executeFast("REPLACE INTO media_counts_v2 VALUES(?, ?, ?, ?)");
-                            for (int c = 0, N3 = mediaCounts.size(); c < N3; c++) {
-                                int type = mediaCounts.keyAt(c);
-                                LongSparseArray<Integer> value = mediaCounts.valueAt(c);
-                                for (int b = 0, N2 = value.size(); b < N2; b++) {
-                                    long uid = value.keyAt(b);
-                                    int count = -1;
-                                    int old = 0;
-                                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT count, old FROM media_counts_v2 WHERE uid = %d AND type = %d LIMIT 1", uid, type));
-                                    if (cursor.next()) {
-                                        count = cursor.intValue(0);
-                                        old = cursor.intValue(1);
-                                    }
-                                    cursor.dispose();
-                                    if (count != -1) {
-                                        state.requery();
-                                        count = Math.max(0, count - value.valueAt(b));
-                                        state.bindLong(1, uid);
-                                        state.bindInteger(2, type);
-                                        state.bindInteger(3, count);
-                                        state.bindInteger(4, old);
-                                        state.step();
+                            cursor.dispose();
+                            cursor = null;
+                            if (mediaCounts != null) {
+                                state = database.executeFast("REPLACE INTO media_counts_v2 VALUES(?, ?, ?, ?)");
+                                for (int c = 0, N3 = mediaCounts.size(); c < N3; c++) {
+                                    int type = mediaCounts.keyAt(c);
+                                    LongSparseArray<Integer> value = mediaCounts.valueAt(c);
+                                    for (int b = 0, N2 = value.size(); b < N2; b++) {
+                                        long uid = value.keyAt(b);
+                                        int count = -1;
+                                        int old = 0;
+                                        cursor = database.queryFinalized(String.format(Locale.US, "SELECT count, old FROM media_counts_v2 WHERE uid = %d AND type = %d LIMIT 1", uid, type));
+                                        if (cursor.next()) {
+                                            count = cursor.intValue(0);
+                                            old = cursor.intValue(1);
+                                        }
+                                        cursor.dispose();
+                                        if (count != -1) {
+                                            state.requery();
+                                            count = Math.max(0, count - value.valueAt(b));
+                                            state.bindLong(1, uid);
+                                            state.bindInteger(2, type);
+                                            state.bindInteger(3, count);
+                                            state.bindInteger(4, old);
+                                            state.step();
+                                        }
                                     }
                                 }
+                                state.dispose();
+                                state = null;
                             }
-                            state.dispose();
-                            state = null;
                         }
-                    }
-                    if (unknownMessagesInTopics.isEmpty()) {
-                        cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, topic_id, type FROM media_topics WHERE mid IN(%s) AND uid = %d", ids, did));
-                        SparseArray<HashMap<TopicKey, Integer>> mediaCounts = null;
-                        while (cursor.next()) {
-                            long uid = cursor.longValue(0);
-                            int topicId = cursor.intValue(1);
-                            int type = cursor.intValue(2);
-                            TopicKey topicKey = TopicKey.of(uid, topicId);
-                            if (mediaCounts == null) {
-                                mediaCounts = new SparseArray<>();
+                        if (unknownMessagesInTopics.isEmpty()) {
+                            cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, topic_id, type FROM media_topics WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did));
+                            SparseArray<HashMap<TopicKey, Integer>> mediaCounts = null;
+                            while (cursor.next()) {
+                                long uid = cursor.longValue(0);
+                                int topicId = cursor.intValue(1);
+                                int type = cursor.intValue(2);
+                                TopicKey topicKey = TopicKey.of(uid, topicId);
+                                if (mediaCounts == null) {
+                                    mediaCounts = new SparseArray<>();
+                                }
+                                HashMap<TopicKey, Integer> counts = mediaCounts.get(type);
+                                Integer count;
+                                if (counts == null) {
+                                    counts = new HashMap<>();
+                                    count = 0;
+                                    mediaCounts.put(type, counts);
+                                } else {
+                                    count = counts.get(topicKey);
+                                }
+                                if (count == null) {
+                                    count = 0;
+                                }
+                                count++;
+                                counts.put(topicKey, count);
                             }
-                            HashMap<TopicKey, Integer> counts = mediaCounts.get(type);
-                            Integer count;
-                            if (counts == null) {
-                                counts = new HashMap<>();
-                                count = 0;
-                                mediaCounts.put(type, counts);
-                            } else {
-                                count = counts.get(topicKey);
-                            }
-                            if (count == null) {
-                                count = 0;
-                            }
-                            count++;
-                            counts.put(topicKey, count);
-                        }
-                        cursor.dispose();
-                        cursor = null;
-                        if (mediaCounts != null) {
-                            state = database.executeFast("REPLACE INTO media_counts_topics VALUES(?, ?, ?, ?, ?)");
-                            for (int c = 0, N3 = mediaCounts.size(); c < N3; c++) {
-                                int type = mediaCounts.keyAt(c);
-                                HashMap<TopicKey, Integer> value = mediaCounts.valueAt(c);
-                                Iterator<TopicKey> iterator = value.keySet().iterator();
-                                while (iterator.hasNext()) {
-                                    TopicKey topicKey = iterator.next();
-                                    int count = -1;
-                                    int old = 0;
-                                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT count, old FROM media_counts_topics WHERE uid = %d AND topic_id = %d AND type = %d LIMIT 1", topicKey.dialogId, topicKey.topicId, type));
-                                    if (cursor.next()) {
-                                        count = cursor.intValue(0);
-                                        old = cursor.intValue(1);
-                                    }
-                                    cursor.dispose();
-                                    if (count != -1) {
-                                        state.requery();
-                                        count = Math.max(0, count - value.get(topicKey));
-                                        state.bindLong(1, topicKey.dialogId);
-                                        state.bindLong(2, topicKey.topicId);
-                                        state.bindInteger(3, type);
-                                        state.bindInteger(4, count);
-                                        state.bindInteger(5, old);
-                                        state.step();
+                            cursor.dispose();
+                            cursor = null;
+                            if (mediaCounts != null) {
+                                state = database.executeFast("REPLACE INTO media_counts_topics VALUES(?, ?, ?, ?, ?)");
+                                for (int c = 0, N3 = mediaCounts.size(); c < N3; c++) {
+                                    int type = mediaCounts.keyAt(c);
+                                    HashMap<TopicKey, Integer> value = mediaCounts.valueAt(c);
+                                    Iterator<TopicKey> iterator = value.keySet().iterator();
+                                    while (iterator.hasNext()) {
+                                        TopicKey topicKey = iterator.next();
+                                        int count = -1;
+                                        int old = 0;
+                                        cursor = database.queryFinalized(String.format(Locale.US, "SELECT count, old FROM media_counts_topics WHERE uid = %d AND topic_id = %d AND type = %d LIMIT 1", topicKey.dialogId, topicKey.topicId, type));
+                                        if (cursor.next()) {
+                                            count = cursor.intValue(0);
+                                            old = cursor.intValue(1);
+                                        }
+                                        cursor.dispose();
+                                        if (count != -1) {
+                                            state.requery();
+                                            count = Math.max(0, count - value.get(topicKey));
+                                            state.bindLong(1, topicKey.dialogId);
+                                            state.bindLong(2, topicKey.topicId);
+                                            state.bindInteger(3, type);
+                                            state.bindInteger(4, count);
+                                            state.bindInteger(5, old);
+                                            state.step();
+                                        }
                                     }
                                 }
+                                state.dispose();
+                                state = null;
                             }
-                            state.dispose();
-                            state = null;
                         }
+                        database.executeFast(String.format(Locale.US, "DELETE FROM media_v4 WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM media_topics WHERE mid IN(%s) AND uid = %d", deleteIdsSql, did)).stepThis().dispose();
                     }
-                    database.executeFast(String.format(Locale.US, "DELETE FROM media_v4 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM media_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
                 }
                 if (!savedMessagesByDialogs.isEmpty()) {
                     AndroidUtilities.runOnUIThread(() -> getMessagesController().getSavedMessagesController().updateDeleted(savedMessagesByDialogs));
                 }
-                database.executeFast(String.format(Locale.US, "DELETE FROM messages_seq WHERE mid IN(%s)", ids)).stepThis().dispose();
+                if (!ayuPreserveRemote || ayuReallyDeleteAllIdsStr != null) {
+                    database.executeFast(String.format(Locale.US, "DELETE FROM messages_seq WHERE mid IN(%s)", ayuPreserveRemote ? ayuReallyDeleteAllIdsStr : ids)).stepThis().dispose();
+                }
                 if (!unknownMessages.isEmpty()) {
                     if (dialogId == 0) {
                         database.executeFast("UPDATE media_counts_v2 SET old = 1 WHERE 1").stepThis().dispose();
@@ -15988,20 +16271,23 @@ public class MessagesStorage extends BaseController {
                         }
                     });
                 } else if (deletedMessages != null && deletedMessages.isEmpty()) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        HashSet<Long> topicIds = new HashSet<>();
-                        boolean changed = false;
-                        long[] topic_id = new long[1];
-                        for (int i = 0; i < messages.size(); ++i) {
-                            if (getMediaDataController().processDeletedMessage(messages.get(i), topic_id)) {
-                                topicIds.add(topic_id[0]);
-                                changed = true;
+                    final ArrayList<Integer> reactionDeleteIds = ayuPreserveRemote ? reallyDeleteAllIds : messages;
+                    if (reactionDeleteIds != null && !reactionDeleteIds.isEmpty()) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            HashSet<Long> topicIds = new HashSet<>();
+                            boolean changed = false;
+                            long[] topic_id = new long[1];
+                            for (int i = 0; i < reactionDeleteIds.size(); ++i) {
+                                if (getMediaDataController().processDeletedMessage(reactionDeleteIds.get(i), topic_id)) {
+                                    topicIds.add(topic_id[0]);
+                                    changed = true;
+                                }
                             }
-                        }
-                        if (changed) {
-                            getMessagesController().updateSavedReactionTags(topicIds);
-                        }
-                    });
+                            if (changed) {
+                                getMessagesController().updateSavedReactionTags(topicIds);
+                            }
+                        });
+                    }
                 }
                 if (!unknownMessagesInTopics.isEmpty()) {
                     if (dialogId == 0) {
@@ -16276,6 +16562,101 @@ public class MessagesStorage extends BaseController {
         return null;
     }
 
+    // AyuGram: remote recall entry points with partition callback
+    public void markMessagesAsDeletedRemote(
+            long dialogId,
+            ArrayList<Integer> messages,
+            boolean deleteFiles,
+            int mode,
+            int threadMessageId,
+            Utilities.Callback2<LongSparseArray<ArrayList<Integer>>, LongSparseArray<ArrayList<Integer>>> onPartitioned
+    ) {
+        long channelId = dialogId < 0 ? -dialogId : 0;
+        markMessagesAsDeletedRemote(dialogId, channelId, messages, deleteFiles, mode, threadMessageId, onPartitioned);
+    }
+
+    public void markMessagesAsDeletedRemote(
+            long dialogId,
+            long channelId,
+            ArrayList<Integer> messages,
+            boolean deleteFiles,
+            int mode,
+            int threadMessageId,
+            Utilities.Callback2<LongSparseArray<ArrayList<Integer>>, LongSparseArray<ArrayList<Integer>>> onPartitioned
+    ) {
+        if (messages == null || messages.isEmpty()) {
+            if (onPartitioned != null) {
+                AndroidUtilities.runOnUIThread(() -> onPartitioned.run(new LongSparseArray<>(), new LongSparseArray<>()));
+            }
+            return;
+        }
+        final ArrayList<Integer> messagesCopy = new ArrayList<>(messages);
+        storageQueue.postRunnable(() -> {
+            LongSparseArray<ArrayList<Integer>> reallyDeleted = new LongSparseArray<>();
+            LongSparseArray<ArrayList<Integer>> preserved = new LongSparseArray<>();
+            ArrayList<Long> dialogIds = markMessagesAsDeletedInternal(dialogId, messagesCopy, deleteFiles, mode, threadMessageId, true, reallyDeleted, preserved);
+            ArrayList<Integer> deletedForDialogs = collectAllDialogMapIds(reallyDeleted);
+            if (!deletedForDialogs.isEmpty() || (dialogIds != null && !dialogIds.isEmpty())) {
+                updateDialogsWithDeletedMessagesInternal(dialogId, channelId, deletedForDialogs, dialogIds);
+            }
+            if (onPartitioned != null) {
+                AndroidUtilities.runOnUIThread(() -> onPartitioned.run(reallyDeleted, preserved));
+            }
+        });
+    }
+
+    private static void addIdToDialogMap(LongSparseArray<ArrayList<Integer>> map, long dialogId, int mid) {
+        if (map == null) {
+            return;
+        }
+        ArrayList<Integer> list = map.get(dialogId);
+        if (list == null) {
+            list = new ArrayList<>();
+            map.put(dialogId, list);
+        }
+        if (!list.contains(mid)) {
+            list.add(mid);
+        }
+    }
+
+    private static void addIdsToDialogMap(LongSparseArray<ArrayList<Integer>> map, long dialogId, List<Integer> mids) {
+        if (map == null || mids == null || mids.isEmpty()) {
+            return;
+        }
+        ArrayList<Integer> list = map.get(dialogId);
+        if (list == null) {
+            list = new ArrayList<>(mids.size());
+            map.put(dialogId, list);
+        }
+        for (int i = 0, size = mids.size(); i < size; i++) {
+            Integer mid = mids.get(i);
+            if (mid != null && !list.contains(mid)) {
+                list.add(mid);
+            }
+        }
+    }
+
+    private static ArrayList<Integer> collectAllDialogMapIds(LongSparseArray<ArrayList<Integer>> map) {
+        ArrayList<Integer> result = new ArrayList<>();
+        if (map == null) {
+            return result;
+        }
+        HashSet<Integer> seen = new HashSet<>();
+        for (int a = 0, N = map.size(); a < N; a++) {
+            ArrayList<Integer> list = map.valueAt(a);
+            if (list == null) {
+                continue;
+            }
+            for (int i = 0, size = list.size(); i < size; i++) {
+                Integer mid = list.get(i);
+                if (mid != null && seen.add(mid)) {
+                    result.add(mid);
+                }
+            }
+        }
+        return result;
+    }
+
     private ArrayList<Long> markMessagesAsDeletedInternal(long channelId, int mid, boolean deleteFiles) {
         SQLiteCursor cursor = null;
         SQLitePreparedStatement state = null;
@@ -16287,6 +16668,198 @@ public class MessagesStorage extends BaseController {
             ArrayList<String> namesToDelete = new ArrayList<>();
             ArrayList<Pair<Long, Integer>> idsToDelete = new ArrayList<>();
             long currentUser = getUserConfig().getClientUserId();
+
+            if (AyuConfig.getSettings().getSaveDeletedMessages()) {
+                // AyuGram: preserve channel messages on remote clear history (TL_updateChannelAvailableMessages)
+                final long targetDialogId = channelId < 0 ? channelId : -channelId;
+                final long bareChannelId = Math.abs(channelId);
+                final AyuMessagesController ayuController = AyuMessagesController.getInstance(currentAccount);
+                final ArrayList<TLRPC.Message> preservedMessages = new ArrayList<>();
+                final ArrayList<Integer> preservedMids = new ArrayList<>();
+                final ArrayList<Integer> reallyDeleteMids = new ArrayList<>();
+                final HashSet<Integer> foundMids = new HashSet<>();
+
+                cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, data, read_state, out, mention, mid FROM messages_v2 WHERE uid = %d AND mid <= %d", targetDialogId, mid));
+                try {
+                    while (cursor.next()) {
+                        long did = cursor.longValue(0);
+                        int msgId = cursor.intValue(5);
+                        foundMids.add(msgId);
+                        if (did != currentUser) {
+                            int read_state = cursor.intValue(2);
+                            if (cursor.intValue(3) == 0) {
+                                Integer[] unread_count = dialogsToUpdate.get(did);
+                                if (unread_count == null) {
+                                    unread_count = new Integer[]{0, 0};
+                                    dialogsToUpdate.put(did, unread_count);
+                                }
+                                if (read_state < 2) {
+                                    unread_count[1]++;
+                                }
+                                if (read_state == 0 || read_state == 2) {
+                                    unread_count[0]++;
+                                }
+                            }
+                        }
+                        NativeByteBuffer data = cursor.byteBufferValue(1);
+                        if (data != null) {
+                            TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                            if (message != null) {
+                                message.readAttachPath(data, currentUser);
+                                if (message.dialog_id == 0) {
+                                    message.dialog_id = did;
+                                }
+                                if (message.id == 0) {
+                                    message.id = msgId;
+                                }
+                            }
+                            data.reuse();
+                            if (message != null && ayuController.shouldPreserveDeletedMessage(did, message)) {
+                                preservedMessages.add(message);
+                                preservedMids.add(msgId);
+                            } else {
+                                reallyDeleteMids.add(msgId);
+                                if (message != null && (DialogObject.isEncryptedDialog(did) || deleteFiles)) {
+                                    addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                                }
+                            }
+                        } else {
+                            reallyDeleteMids.add(msgId);
+                        }
+                    }
+                } catch (Exception e) {
+                    checkSQLException(e);
+                }
+                cursor.dispose();
+                cursor = null;
+
+                cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, data, mid FROM messages_topics WHERE uid = %d AND mid <= %d", targetDialogId, mid));
+                try {
+                    while (cursor.next()) {
+                        long did = cursor.longValue(0);
+                        int msgId = cursor.intValue(2);
+                        if (!foundMids.add(msgId)) {
+                            continue;
+                        }
+                        NativeByteBuffer data = cursor.byteBufferValue(1);
+                        if (data != null) {
+                            TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                            if (message != null) {
+                                message.readAttachPath(data, currentUser);
+                                if (message.dialog_id == 0) {
+                                    message.dialog_id = did;
+                                }
+                                if (message.id == 0) {
+                                    message.id = msgId;
+                                }
+                            }
+                            data.reuse();
+                            if (message != null && ayuController.shouldPreserveDeletedMessage(did, message)) {
+                                preservedMessages.add(message);
+                                preservedMids.add(msgId);
+                            } else {
+                                reallyDeleteMids.add(msgId);
+                                if (message != null && (DialogObject.isEncryptedDialog(did) || deleteFiles)) {
+                                    addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                                }
+                            }
+                        } else {
+                            reallyDeleteMids.add(msgId);
+                        }
+                    }
+                } catch (Exception e) {
+                    checkSQLException(e);
+                }
+                cursor.dispose();
+                cursor = null;
+
+                if (!preservedMessages.isEmpty()) {
+                    ayuController.onMessagesDeletedRemote(targetDialogId, preservedMessages);
+                    String preservedIdsStr = TextUtils.join(",", preservedMids);
+                    database.executeFast(String.format(Locale.US, "UPDATE messages_v2 SET read_state = read_state | 3 WHERE uid = %d AND mid IN(%s)", targetDialogId, preservedIdsStr)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "UPDATE messages_topics SET read_state = read_state | 3 WHERE uid = %d AND mid IN(%s)", targetDialogId, preservedIdsStr)).stepThis().dispose();
+                }
+
+                if (!idsToDelete.isEmpty()) {
+                    deleteFromDownloadQueue(idsToDelete, true);
+                }
+                if (!namesToDelete.isEmpty()) {
+                    AndroidUtilities.runOnUIThread(() -> getFileLoader().cancelLoadFiles(namesToDelete));
+                }
+                if (!filesToDelete.isEmpty()) {
+                    getFileLoader().deleteFiles(filesToDelete, 0);
+                }
+
+                for (int a = 0; a < dialogsToUpdate.size(); a++) {
+                    long did = dialogsToUpdate.keyAt(a);
+                    Integer[] counts = dialogsToUpdate.valueAt(a);
+
+                    cursor = database.queryFinalized("SELECT unread_count, unread_count_i FROM dialogs WHERE did = " + did);
+                    int old_unread_count = 0;
+                    int old_mentions_count = 0;
+                    if (cursor.next()) {
+                        old_unread_count = cursor.intValue(0);
+                        old_mentions_count = cursor.intValue(1);
+                    }
+                    cursor.dispose();
+                    cursor = null;
+
+                    dialogsIds.add(did);
+                    state = database.executeFast("UPDATE dialogs SET unread_count = ?, unread_count_i = ? WHERE did = ?");
+                    state.requery();
+                    state.bindInteger(1, Math.max(0, old_unread_count - counts[0]));
+                    state.bindInteger(2, Math.max(0, old_mentions_count - counts[1]));
+                    state.bindLong(3, did);
+                    state.step();
+                    state.dispose();
+                    state = null;
+                }
+
+                database.executeFast(String.format(Locale.US, "UPDATE chat_settings_v2 SET pinned = 0 WHERE uid = %d AND pinned <= %d", bareChannelId, mid)).stepThis().dispose();
+                database.executeFast(String.format(Locale.US, "DELETE FROM chat_pinned_v2 WHERE uid = %d AND mid <= %d", targetDialogId, mid)).stepThis().dispose();
+                int updatedCount = 0;
+                cursor = database.queryFinalized("SELECT changes()");
+                if (cursor.next()) {
+                    updatedCount = cursor.intValue(0);
+                }
+                cursor.dispose();
+                cursor = null;
+                if (updatedCount > 0) {
+                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT count FROM chat_pinned_count WHERE uid = %d", targetDialogId));
+                    if (cursor.next()) {
+                        int count = cursor.intValue(0);
+                        state = database.executeFast("UPDATE chat_pinned_count SET count = ? WHERE uid = ?");
+                        state.requery();
+                        state.bindInteger(1, Math.max(0, count - updatedCount));
+                        state.bindLong(2, targetDialogId);
+                        state.step();
+                        state.dispose();
+                        state = null;
+                    }
+                    cursor.dispose();
+                    cursor = null;
+                }
+
+                if (!reallyDeleteMids.isEmpty()) {
+                    String deleteIdsSql = TextUtils.join(",", reallyDeleteMids);
+                    database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE uid = %d AND mid IN(%s)", targetDialogId, deleteIdsSql)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "DELETE FROM widget_state WHERE uid = %d AND mid IN(%s)", targetDialogId, deleteIdsSql)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "DELETE FROM widget_heights WHERE uid = %d AND mid IN(%s)", targetDialogId, deleteIdsSql)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE uid = %d AND mid IN(%s)", targetDialogId, deleteIdsSql)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "DELETE FROM media_v4 WHERE uid = %d AND mid IN(%s)", targetDialogId, deleteIdsSql)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "UPDATE media_counts_v2 SET old = 1 WHERE uid = %d", targetDialogId)).stepThis().dispose();
+                    database.executeFast(String.format(Locale.US, "UPDATE media_counts_topics SET old = 1 WHERE uid = %d", targetDialogId)).stepThis().dispose();
+                    AndroidUtilities.runOnUIThread(() -> {
+                        getMessagesController().markDialogMessageAsDeleted(targetDialogId, reallyDeleteMids);
+                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, reallyDeleteMids, bareChannelId, false);
+                    });
+                }
+                if (dialogsToUpdate.size() != 0) {
+                    resetAllUnreadCounters(false);
+                }
+                updateWidgets(dialogsIds);
+                return dialogsIds;
+            }
 
             cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, data, read_state, out, mention FROM messages_v2 WHERE uid = %d AND mid <= %d", -channelId, mid));
 
@@ -17257,7 +17830,14 @@ public class MessagesStorage extends BaseController {
                                     if (oldMessage.out && !message.out) {
                                         message.out = oldMessage.out;
                                     }
-                                    if (!sameMedia) {
+                                    // AyuGram: capture edit history before replacing row and optionally preserve old media
+                                    long ayuDialogId = dialogId != 0 ? dialogId : MessageObject.getDialogId(message);
+                                    if (oldMessage.dialog_id == 0) {
+                                        oldMessage.dialog_id = ayuDialogId;
+                                    }
+                                    AyuMessagesController ayuController = AyuMessagesController.getInstance(currentAccount);
+                                    ayuController.onMessageEdited(ayuDialogId, oldMessage, message);
+                                    if (!sameMedia && !ayuController.shouldKeepOldMediaOnEdit(oldMessage, message)) {
                                         addFilesToDelete(oldMessage, filesToDelete, idsToDelete, namesToDelete, false);
                                     }
                                     NativeByteBuffer customParams = cursor.byteBufferValue(6);

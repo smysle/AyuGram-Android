@@ -35,6 +35,9 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.ghost.AyuGhostController;
+
 public class SecretChatHelper extends BaseController {
 
     public static class TL_decryptedMessageHolder extends TLObject {
@@ -113,16 +116,18 @@ public class SecretChatHelper extends BaseController {
 
     protected void processPendingEncMessages() {
         if (!pendingEncMessagesToDelete.isEmpty()) {
-            ArrayList<Long> pendingEncMessagesToDeleteCopy = new ArrayList<>(pendingEncMessagesToDelete);
-            AndroidUtilities.runOnUIThread(() -> {
-                for (int a = 0; a < pendingEncMessagesToDeleteCopy.size(); a++) {
-                    MessageObject messageObject = getMessagesController().dialogMessagesByRandomIds.get(pendingEncMessagesToDeleteCopy.get(a));
-                    if (messageObject != null) {
-                        messageObject.deleted = true;
-                    }
-                }
-            });
             ArrayList<Long> arr = new ArrayList<>(pendingEncMessagesToDelete);
+            if (!AyuConfig.getSettings().getSaveDeletedMessages()) {
+                ArrayList<Long> pendingEncMessagesToDeleteCopy = new ArrayList<>(arr);
+                AndroidUtilities.runOnUIThread(() -> {
+                    for (int a = 0; a < pendingEncMessagesToDeleteCopy.size(); a++) {
+                        MessageObject messageObject = getMessagesController().dialogMessagesByRandomIds.get(pendingEncMessagesToDeleteCopy.get(a));
+                        if (messageObject != null) {
+                            messageObject.deleted = true;
+                        }
+                    }
+                });
+            }
             getMessagesStorage().markMessagesAsDeletedByRandoms(arr);
             pendingEncMessagesToDelete.clear();
         }
@@ -164,6 +169,11 @@ public class SecretChatHelper extends BaseController {
 
     public void sendMessagesReadMessage(TLRPC.EncryptedChat encryptedChat, ArrayList<Long> random_ids, TLRPC.Message resendMessage) {
         if (!(encryptedChat instanceof TLRPC.TL_encryptedChat)) {
+            return;
+        }
+        // AyuGram: Ghost Mode read guard for secret chats
+        AyuGhostController ghost = AyuGhostController.getInstance(currentAccount);
+        if (!ghost.shouldSendReadMessages() && !ghost.isReadBypassed()) {
             return;
         }
         TLRPC.TL_decryptedMessageService reqSend = new TLRPC.TL_decryptedMessageService();
@@ -593,6 +603,10 @@ public class SecretChatHelper extends BaseController {
     protected void performSendEncryptedRequest(TLRPC.DecryptedMessage req, TLRPC.Message newMsgObj, TLRPC.EncryptedChat chat, TLRPC.InputEncryptedFile encryptedFile, String originalPath, MessageObject newMsg) {
         if (req == null || chat.auth_key == null || chat instanceof TLRPC.TL_encryptedChatRequested || chat instanceof TLRPC.TL_encryptedChatWaiting) {
             return;
+        }
+        // AyuGram: mark secret chat read after sending a non-service message in Ghost Mode
+        if (!(req instanceof TLRPC.TL_decryptedMessageService)) {
+            AyuGhostController.getInstance(currentAccount).markReadAfterAction(DialogObject.makeEncryptedDialogId(chat.id), 0, 0);
         }
         getSendMessagesHelper().putToSendingMessages(newMsgObj, false);
         Utilities.stageQueue.postRunnable(() -> {
@@ -1139,6 +1153,11 @@ public class SecretChatHelper extends BaseController {
                     return newMessage;
                 } else if (serviceMessage.action instanceof TLRPC.TL_decryptedMessageActionFlushHistory) {
                     long did = DialogObject.makeEncryptedDialogId(chat.id);
+                    if (AyuConfig.getSettings().getSaveDeletedMessages()) {
+                        // AyuGram: preserve secret chat history on remote flush
+                        getMessagesStorage().preserveEncryptedHistoryOnRemoteFlush(did);
+                        return null;
+                    }
                     AndroidUtilities.runOnUIThread(() -> {
                         TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(did);
                         if (dialog != null) {
