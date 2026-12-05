@@ -113,6 +113,7 @@ dependencies {
     api "androidx.media3:media3-exoplayer-hls:$media3Version"
     api "androidx.media3:media3-decoder-ffmpeg:$media3Version"
     api "androidx.media3:media3-session:$media3Version"
+    api project(':AyuCore')
     api project(':TMessagesProj_Modules:jlatexmath')
     api project(':TMessagesProj_Modules:webrtc')
 
@@ -164,6 +165,19 @@ android {
                 version '3.22.1'
                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
                 targets 'tmessages.49', 'twidget'
+            }
+        }
+
+        if (project.hasProperty("ayuAbis")) {
+            def requestedAbis = project.property("ayuAbis").toString()
+                .split(",")
+                .collect { it.trim() }
+                .findAll { !it.isEmpty() }
+            if (!requestedAbis.isEmpty()) {
+                ndk {
+                    abiFilters.clear()
+                    abiFilters.addAll(requestedAbis)
+                }
             }
         }
     }
@@ -262,7 +276,6 @@ def getProps(String propName) {
         return "";
     }
 }
-apply plugin: 'com.google.gms.google-services'
 
 task checkVisibility {
     doFirst {

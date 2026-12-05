@@ -386,12 +386,28 @@ public class ContactsController extends BaseController {
         }
     }
 
+    private static String getSystemAccountType() {
+        try {
+            if (ApplicationLoader.applicationContext != null) {
+                String accountType = ApplicationLoader.applicationContext.getString(R.string.ayu_account_type);
+                if (!TextUtils.isEmpty(accountType)) {
+                    return accountType;
+                }
+            }
+        } catch (Throwable ignore) {
+
+        }
+        String appId = ApplicationLoader.getApplicationId();
+        return TextUtils.isEmpty(appId) ? "org.telegram.messenger" : appId;
+    }
+
     public void checkAppAccount() {
         systemAccount = null;
         Utilities.globalQueue.postRunnable(() -> {
             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
+            final String accountType = getSystemAccountType();
             try {
-                Account[] accounts = am.getAccountsByType("org.telegram.messenger");
+                Account[] accounts = am.getAccountsByType(accountType);
                 for (int a = 0; a < accounts.length; a++) {
                     Account acc = accounts[a];
                     boolean found = false;
@@ -423,7 +439,7 @@ public class ContactsController extends BaseController {
                 readContacts();
                 if (systemAccount == null) {
                     try {
-                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
+                        systemAccount = new Account("" + getUserConfig().getClientUserId(), accountType);
                         am.addAccountExplicitly(systemAccount, "", null);
                     } catch (Exception ignore) {
 
@@ -437,7 +453,7 @@ public class ContactsController extends BaseController {
         try {
             systemAccount = null;
             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
-            Account[] accounts = am.getAccountsByType("org.telegram.messenger");
+            Account[] accounts = am.getAccountsByType(getSystemAccountType());
             for (int a = 0; a < accounts.length; a++) {
                 Account acc = accounts[a];
                 boolean found = false;
@@ -512,8 +528,9 @@ public class ContactsController extends BaseController {
                 lastContactsVersions = "";
                 AndroidUtilities.runOnUIThread(() -> {
                     AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
+                    final String accountType = getSystemAccountType();
                     try {
-                        Account[] accounts = am.getAccountsByType("org.telegram.messenger");
+                        Account[] accounts = am.getAccountsByType(accountType);
                         systemAccount = null;
                         for (int a = 0; a < accounts.length; a++) {
                             Account acc = accounts[a];
@@ -531,7 +548,7 @@ public class ContactsController extends BaseController {
 
                     }
                     try {
-                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
+                        systemAccount = new Account("" + getUserConfig().getClientUserId(), accountType);
                         am.addAccountExplicitly(systemAccount, "", null);
                     } catch (Exception ignore) {
 
