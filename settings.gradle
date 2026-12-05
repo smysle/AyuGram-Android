@@ -10,6 +10,7 @@ plugins {
 include ':AyuCore'
 include ':TMessagesProj'
 include ':TMessagesProj_App'
+include ':TMessagesProj_AppAyu'
 include ':TMessagesProj_AppHuawei'
 include ':TMessagesProj_AppHockeyApp'
 include ':TMessagesProj_AppStandalone'

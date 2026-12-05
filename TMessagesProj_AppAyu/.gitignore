@@ -1,0 +1,5 @@
+/build
+/afat
+/google-services.json
+*.keystore
+*.jks

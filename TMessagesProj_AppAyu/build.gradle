@@ -1,0 +1,244 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.telegram.build-app-plugin'
+
+def resolveAyuValue = { String key ->
+    if (project.hasProperty(key)) {
+        def value = project.property(key)?.toString()?.trim()
+        if (value) {
+            return value
+        }
+    }
+    def envValue = System.getenv(key)?.trim()
+    if (envValue) {
+        return envValue
+    }
+    def localPropsFile = rootProject.file('local.properties')
+    if (localPropsFile.exists()) {
+        def props = new Properties()
+        localPropsFile.withInputStream { props.load(it) }
+        def propValue = props.getProperty(key)?.trim()
+        if (propValue) {
+            return propValue
+        }
+    }
+    return ""
+}
+
+def escapeBuildConfigString = { String raw ->
+    return raw.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+def ayuApiIdRaw = resolveAyuValue("TG_API_ID")
+def ayuApiHashRaw = resolveAyuValue("TG_API_HASH")
+def ayuApiId = (ayuApiIdRaw && ayuApiIdRaw.isInteger()) ? ayuApiIdRaw.toInteger() : 0
+def ayuApiHash = ayuApiHashRaw ?: ""
+
+def hasGoogleServicesJson = file("google-services.json").exists()
+
+def ayuAbisRaw = resolveAyuValue("ayuAbis")
+def ayuAbis = (ayuAbisRaw ? ayuAbisRaw.split(",") : ["arm64-v8a"])
+    .collect { it.trim() }
+    .findAll { !it.isEmpty() }
+if (ayuAbis.isEmpty()) {
+    ayuAbis = ["arm64-v8a"]
+}
+def ayuSplitAbis = resolveAyuValue("ayuSplitAbis").equalsIgnoreCase("true")
+def ayuRequireSigning = resolveAyuValue("ayuRequireSigning").equalsIgnoreCase("true")
+
+def ayuKeystorePath = resolveAyuValue("AYU_KEYSTORE_PATH")
+def ayuKeystorePassword = resolveAyuValue("AYU_KEYSTORE_PASSWORD")
+def ayuKeyAlias = resolveAyuValue("AYU_KEY_ALIAS")
+def ayuKeyPassword = resolveAyuValue("AYU_KEY_PASSWORD")
+def hasReleaseSigning = !ayuKeystorePath.isEmpty() &&
+    !ayuKeystorePassword.isEmpty() &&
+    !ayuKeyAlias.isEmpty() &&
+    !ayuKeyPassword.isEmpty() &&
+    file(ayuKeystorePath).exists()
+
+repositories {
+    mavenCentral()
+    google()
+}
+
+configurations {
+    compile.exclude module: 'support-v4'
+}
+
+configurations.all {
+    exclude group: 'com.google.firebase', module: 'firebase-core'
+    exclude group: 'androidx.recyclerview', module: 'recyclerview'
+}
+
+dependencies {
+    implementation project(':TMessagesProj')
+    implementation 'androidx.fragment:fragment:1.8.9'
+    implementation 'androidx.core:core:1.16.0'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+}
+
+android {
+    namespace 'one.ayugram.android'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId "one.ayugram.android"
+        minSdk 23
+        targetSdk 36
+        versionCode Integer.parseInt(APP_VERSION_CODE)
+        versionName APP_VERSION_NAME
+        ndkVersion "27.2.12479018"
+
+        multiDexEnabled true
+        vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
+
+        buildConfigField "int", "TG_API_ID", "${ayuApiId}"
+        buildConfigField "String", "TG_API_HASH", "\"${escapeBuildConfigString(ayuApiHash)}\""
+        buildConfigField "boolean", "AYU_HAS_GOOGLE_SERVICES", "${hasGoogleServicesJson}"
+
+        externalNativeBuild {
+            cmake {
+                version '3.22.1'
+                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23'
+                targets 'tmessages.49', 'twidget'
+            }
+        }
+    }
+
+    lint {
+        disable += ['MissingTranslation', 'ExtraTranslation', 'BlockedPrivateApi']
+        checkReleaseBuilds = false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled true
+    }
+
+    androidResources {
+        noCompress += "pack"
+        localeFilters += ["zz"]
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            ayuRelease {
+                storeFile file(ayuKeystorePath)
+                storePassword ayuKeystorePassword
+                keyAlias ayuKeyAlias
+                keyPassword ayuKeyPassword
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            jniDebuggable true
+            applicationIdSuffix ".beta"
+            resValue "string", "ayu_account_type", "one.ayugram.android.beta"
+            minifyEnabled false
+            shrinkResources false
+            multiDexEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
+                '../TMessagesProj/proguard-rules.pro',
+                'proguard-rules.pro'
+            ndk.debugSymbolLevel = 'FULL'
+        }
+
+        release {
+            debuggable false
+            jniDebuggable false
+            resValue "string", "ayu_account_type", "one.ayugram.android"
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.ayuRelease
+            }
+            minifyEnabled true
+            shrinkResources true
+            multiDexEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
+                '../TMessagesProj/proguard-rules.pro',
+                'proguard-rules.pro'
+            ndk.debugSymbolLevel = 'FULL'
+        }
+    }
+
+    flavorDimensions = ["minApi"]
+
+    productFlavors {
+        afat {
+            if (!ayuSplitAbis) {
+                ndk {
+                    abiFilters.clear()
+                    abiFilters.addAll(ayuAbis)
+                }
+            }
+            buildConfigField "boolean", "BUNDLE", "false"
+        }
+    }
+
+    if (ayuSplitAbis) {
+        splits {
+            abi {
+                enable true
+                reset()
+                include(*ayuAbis)
+                universalApk true
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+        resValues = true
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            def abiFilter = output.filters.find { it.filterType.name() == "ABI" }?.identifier
+            def abiLabel = abiFilter ?: (ayuSplitAbis ? "universal" : ayuAbis.join("-"))
+            output.outputFileName.set("AyuGram-${APP_VERSION_NAME}-${abiLabel}-${variant.buildType}.apk")
+        }
+    }
+}
+
+def verifyAyuReleaseCredentials = tasks.register("verifyAyuReleaseCredentials") {
+    doLast {
+        if (ayuApiId <= 0 || ayuApiHash.isEmpty()) {
+            throw new GradleException(
+                "AyuGram Release builds require valid TG_API_ID and TG_API_HASH. " +
+                "Provide them via -PTG_API_ID=... -PTG_API_HASH=... or environment variables."
+            )
+        }
+        if (ayuRequireSigning && !hasReleaseSigning) {
+            throw new GradleException(
+                "AyuGram Release signing is required (-PayuRequireSigning=true), but " +
+                "AYU_KEYSTORE_PATH / AYU_KEYSTORE_PASSWORD / AYU_KEY_ALIAS / AYU_KEY_PASSWORD " +
+                "are incomplete or the keystore file does not exist."
+            )
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name.contains("Release") &&
+            (task.name.startsWith("assemble") ||
+             task.name.startsWith("bundle") ||
+             task.name.startsWith("package") ||
+             (task.name.startsWith("generate") && task.name.endsWith("BuildConfig")))) {
+        task.dependsOn(verifyAyuReleaseCredentials)
+    }
+}
+
+if (hasGoogleServicesJson) {
+    apply plugin: 'com.google.gms.google-services'
+}
