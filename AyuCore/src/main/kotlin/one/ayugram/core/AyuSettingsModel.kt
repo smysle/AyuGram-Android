@@ -160,6 +160,33 @@ data class AyuSettingsModel(
     fun ghostConfig(): AyuGhostConfig =
         AyuGhostConfig(useGlobalGhostMode = useGlobalGhostMode, accounts = ghostModeSettings)
 
+    fun withGhostModeSettings(settings: Map<String, AyuGhostAccountSettings>): AyuSettingsModel =
+        copy(ghostModeSettings = settings)
+
+    fun withUseGlobalGhostMode(useGlobal: Boolean): AyuSettingsModel =
+        copy(useGlobalGhostMode = useGlobal)
+
+    fun withSaveDeletedMessages(enabled: Boolean): AyuSettingsModel =
+        copy(saveDeletedMessages = enabled)
+
+    fun withSaveMessagesHistory(enabled: Boolean): AyuSettingsModel =
+        copy(saveMessagesHistory = enabled)
+
+    fun withSaveForBots(enabled: Boolean): AyuSettingsModel =
+        copy(saveForBots = enabled)
+
+    fun withSemiTransparentDeletedMessages(enabled: Boolean): AyuSettingsModel =
+        copy(semiTransparentDeletedMessages = enabled)
+
+    fun withDeletedMark(mark: String): AyuSettingsModel =
+        copy(deletedMark = mark)
+
+    fun withEditedMark(mark: String): AyuSettingsModel =
+        copy(editedMark = mark)
+
+    fun withShowGhostToggleInDrawer(enabled: Boolean): AyuSettingsModel =
+        copy(showGhostToggleInDrawer = enabled)
+
     fun validated(): AyuSettingsModel {
         val cleanedGhost = LinkedHashMap<String, AyuGhostAccountSettings>()
         for ((key, value) in ghostModeSettings) {

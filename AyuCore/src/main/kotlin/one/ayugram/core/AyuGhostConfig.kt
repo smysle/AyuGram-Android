@@ -39,6 +39,41 @@ data class AyuGhostAccountSettings(
             (sendUploadProgressLocked || !sendUploadProgress) &&
             (sendOfflinePacketAfterOnlineLocked || sendOfflinePacketAfterOnline)
 
+    fun withGhostModeEnabled(enabled: Boolean): AyuGhostAccountSettings =
+        copy(
+            sendReadMessages = if (sendReadMessagesLocked) sendReadMessages else !enabled,
+            sendReadStories = if (sendReadStoriesLocked) sendReadStories else !enabled,
+            sendOnlinePackets = if (sendOnlinePacketsLocked) sendOnlinePackets else !enabled,
+            sendUploadProgress = if (sendUploadProgressLocked) sendUploadProgress else !enabled,
+            sendOfflinePacketAfterOnline = if (sendOfflinePacketAfterOnlineLocked) sendOfflinePacketAfterOnline else enabled
+        )
+
+    fun isUiMasterSwitchChecked(): Boolean {
+        var totalUnlocked = 0
+        var unlockedInGhostState = 0
+        if (!sendReadMessagesLocked) {
+            totalUnlocked++
+            if (!sendReadMessages) unlockedInGhostState++
+        }
+        if (!sendReadStoriesLocked) {
+            totalUnlocked++
+            if (!sendReadStories) unlockedInGhostState++
+        }
+        if (!sendOnlinePacketsLocked) {
+            totalUnlocked++
+            if (!sendOnlinePackets) unlockedInGhostState++
+        }
+        if (!sendUploadProgressLocked) {
+            totalUnlocked++
+            if (!sendUploadProgress) unlockedInGhostState++
+        }
+        if (!sendOfflinePacketAfterOnlineLocked) {
+            totalUnlocked++
+            if (sendOfflinePacketAfterOnline) unlockedInGhostState++
+        }
+        return totalUnlocked > 0 && unlockedInGhostState == totalUnlocked
+    }
+
     fun isUseScheduledMessages(): Boolean =
         isGhostModeActive() && useScheduledMessages
 
@@ -87,6 +122,27 @@ data class AyuGhostConfig(
 
     fun shouldSendWithoutSound(accountUserId: String): Boolean =
         resolveAccount(accountUserId).shouldSendWithoutSound()
+
+    fun withAccountSettings(
+        accountUserId: String,
+        settings: AyuGhostAccountSettings
+    ): AyuGhostConfig {
+        val key = resolvedAccountKey(accountUserId)
+        val validatedSettings = settings.validated()
+        val updatedAccounts = LinkedHashMap(accounts)
+        if (validatedSettings.isDefault()) {
+            updatedAccounts.remove(key)
+        } else {
+            updatedAccounts[key] = validatedSettings
+        }
+        return copy(accounts = updatedAccounts)
+    }
+
+    fun withAccountGhostModeEnabled(accountUserId: String, enabled: Boolean): AyuGhostConfig =
+        withAccountSettings(
+            accountUserId,
+            resolveAccount(accountUserId).withGhostModeEnabled(enabled)
+        )
 
     companion object {
         const val GLOBAL_ACCOUNT_KEY = "0"
