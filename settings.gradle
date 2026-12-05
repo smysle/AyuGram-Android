@@ -7,6 +7,7 @@ plugins {
     id 'gradlebuild.media3-settings-logic'
 }
 
+include ':AyuCore'
 include ':TMessagesProj'
 include ':TMessagesProj_App'
 include ':TMessagesProj_AppHuawei'
