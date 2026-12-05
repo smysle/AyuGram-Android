@@ -53,6 +53,8 @@ import androidx.core.view.inputmethod.InputContentInfoCompat;
 
 import org.json.JSONObject;
 import org.telegram.messenger.audioinfo.AudioInfo;
+
+import one.ayugram.ghost.AyuGhostController;
 import org.telegram.messenger.support.SparseLongArray;
 import org.telegram.messenger.utils.EphemeralMessagesHelper;
 import org.telegram.messenger.utils.tlutils.AmountUtils;
@@ -2720,7 +2722,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
                     final TLRPC.TL_messages_forwardMessages req = new TLRPC.TL_messages_forwardMessages();
                     req.to_peer = inputPeer;
-                    req.silent = !notify || MessagesController.getNotificationsSettings(currentAccount).getBoolean("silent_" + peer, false);
+                    // AyuGram
+                    final boolean ayuEffectiveNotify = AyuGhostController.getInstance(currentAccount).adjustSendNotify(notify);
+                    req.silent = !ayuEffectiveNotify || MessagesController.getNotificationsSettings(currentAccount).getBoolean("silent_" + peer, false);
                     if (replyToTopMsg != null) {
                         req.top_msg_id = replyToTopMsg.getId();
                         req.flags |= 512;
@@ -2771,6 +2775,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     final LongSparseArray<TLRPC.Message> messagesByRandomIdsFinal = messagesByRandomIds;
                     final boolean scheduledOnline = scheduleDate == 0x7FFFFFFE;
                     final Runnable send = () -> {
+                        // AyuGram
+                        if (scheduleDate == 0) {
+                            long ayuTopicId = monoForumPeerId != 0 ? monoForumPeerId : (replyToTopMsg != null ? replyToTopMsg.getId() : 0);
+                            AyuGhostController.getInstance(currentAccount).markReadAfterAction(peer, ayuTopicId, 0);
+                        }
                         getConnectionsManager().sendRequest(req, (response, error) -> {
                             if (error == null) {
                                 SparseLongArray newMessagesByIds = new SparseLongArray();
@@ -3932,6 +3941,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             options = new byte[0];
         }
         waitingForVote.put(key, options);
+        // AyuGram
+        AyuGhostController.getInstance(currentAccount).markReadAfterAction(messageObject.getDialogId(), messageObject.getTopicId(), messageObject.getRealId());
         return getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error == null) {
                 voteSendTime.put(messageObject.getPollId(), 0L);
@@ -4034,6 +4045,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             req.flags |= 2;
             req.big = true;
         }
+        // AyuGram
+        long ayuReactionDialogId = (messageObject.messageOwner.isThreadMessage && messageObject.messageOwner.fwd_from != null)
+                ? messageObject.getFromChatId()
+                : messageObject.getDialogId();
+        int ayuReactionMsgId = (messageObject.messageOwner.isThreadMessage && messageObject.messageOwner.fwd_from != null)
+                ? messageObject.messageOwner.fwd_from.saved_from_msg_id
+                : messageObject.getRealId();
+        AyuGhostController.getInstance(currentAccount).markReadAfterAction(ayuReactionDialogId, messageObject.getTopicId(), ayuReactionMsgId);
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (response != null) {
                 getMessagesController().processUpdates((TLRPC.Updates) response, false);
@@ -4533,6 +4552,22 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 sendMessage(sendMessageParams);
             });
             return;
+        }
+
+        // AyuGram
+        if (retryMessageObject == null) {
+            AyuGhostController ayuGhost = AyuGhostController.getInstance(currentAccount);
+            notify = ayuGhost.adjustSendNotify(notify);
+            boolean ayuIsVoiceOrRound = (document != null && (MessageObject.isVoiceDocument(document) || MessageObject.isRoundVideoDocument(document)))
+                    || (videoEditedInfo != null && videoEditedInfo.roundVideo);
+            boolean ayuSkipSchedule = quick_reply_shortcut != null
+                    || quick_reply_shortcut_id != 0
+                    || isWelcomeMessageTemplate
+                    || ephemeralReceiverBotId != 0
+                    || ttl != 0
+                    || sendMessageParams.suggestionParams != null
+                    || (params != null && params.containsKey("query_id"));
+            scheduleDate = ayuGhost.adjustScheduleDate(peer, scheduleDate, ayuIsVoiceOrRound, ayuSkipSchedule);
         }
 
         if (replyQuote != null && replyQuote.message != null && replyToMsg != null) {
@@ -7746,6 +7781,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             return;
         }
 
+        // AyuGram
+        if (!scheduled && msgObjs != null && !msgObjs.isEmpty()) {
+            MessageObject firstMsg = msgObjs.get(0);
+            if (firstMsg != null) {
+                AyuGhostController.getInstance(currentAccount).markReadAfterAction(firstMsg.getDialogId(), firstMsg.getTopicId(), 0);
+            }
+        }
+
         getConnectionsManager().sendRequest(request, (response, error) -> {
             if (error != null && FileRefController.isFileRefError(error.text)) {
                 final int fileRefIndex = FileRefController.getFileRefErrorIndex(error.text);
@@ -8135,6 +8178,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
         if (!EphemeralMessagesHelper.getInstance(currentAccount).beforeSendingFinalRequest(req, msgObj, (newReq) -> performSendMessageRequest(newReq, msgObj, originalPath, parentMessage, check, delayedMessage, parentObject, params, scheduled))) {
             return;
+        }
+
+        // AyuGram
+        if (!scheduled && msgObj != null && !(req instanceof TLRPC.TL_messages_editMessage)) {
+            AyuGhostController.getInstance(currentAccount).markReadAfterAction(msgObj.getDialogId(), msgObj.getTopicId(), 0);
         }
 
         newMsgObj.reqId = getConnectionsManager().sendRequest(req, (response, error) -> {

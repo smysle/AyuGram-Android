@@ -43,6 +43,8 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.messenger.support.LongSparseIntArray;
+
+import one.ayugram.ghost.AyuGhostController;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.RequestDelegate;
@@ -1330,6 +1332,11 @@ public class StoriesController {
             return false;
         }
         final long dialogId = DialogObject.getPeerDialogId(userStories.peer);
+        // AyuGram
+        if (!AyuGhostController.getInstance(currentAccount).shouldSendReadStories()
+                && dialogId != UserConfig.getInstance(currentAccount).getClientUserId()) {
+            return false;
+        }
         if (storyItem.justUploaded) {
             storyItem.justUploaded = false;
         }
@@ -3767,6 +3774,11 @@ public class StoriesController {
         }
 
         protected boolean markAsRead(int storyId) {
+            // AyuGram
+            if (!AyuGhostController.getInstance(currentAccount).shouldSendReadStories()
+                    && dialogId != UserConfig.getInstance(currentAccount).getClientUserId()) {
+                return false;
+            }
             if (seenStories.contains(storyId)) return false;
             seenStories.add(storyId);
             saveCache();

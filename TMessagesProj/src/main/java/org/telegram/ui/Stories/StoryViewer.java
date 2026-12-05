@@ -43,6 +43,8 @@ import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+
+import one.ayugram.ghost.AyuGhostController;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -187,6 +189,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     Uri lastUri;
     PeerStoriesView.VideoPlayerSharedScope currentPlayerScope;
     private boolean isClosed = true;
+    private boolean ayuBypassStoryGhostPrompt; // AyuGram
     private boolean isRecording;
     AnimationNotificationsLocker locker = new AnimationNotificationsLocker();
     private boolean isWaiting;
@@ -379,6 +382,40 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         if (isShowing) {
             doOnAnimationReadyRunnables.clear();
             return;
+        }
+        // AyuGram
+        if (!ayuBypassStoryGhostPrompt) {
+            long storyPeerId = 0;
+            if (peerIds != null && position >= 0 && position < peerIds.size()) {
+                Long id = peerIds.get(position);
+                if (id != null) {
+                    storyPeerId = id;
+                }
+            } else if (userStories != null && userStories.peer != null) {
+                storyPeerId = DialogObject.getPeerDialogId(userStories.peer);
+            } else if (storiesList != null) {
+                storyPeerId = storiesList.dialogId;
+            } else if (storyItem != null) {
+                storyPeerId = storyItem.dialogId;
+            }
+            if (storyPeerId != 0 && AyuGhostController.getInstance(account).maybeSuggestGhostBeforeStory(
+                    context,
+                    storyPeerId,
+                    () -> {
+                        ayuBypassStoryGhostPrompt = true;
+                        try {
+                            open(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
+                        } finally {
+                            ayuBypassStoryGhostPrompt = false;
+                            if (!isShowing) {
+                                AyuGhostController.getInstance(account).onStoryViewerClosed();
+                            }
+                        }
+                    },
+                    () -> doOnAnimationReadyRunnables.clear()
+            )) {
+                return;
+            }
         }
         setSpeed(1f);
         ATTACH_TO_FRAGMENT = !AndroidUtilities.isTablet() && !fromBottomSheet;
@@ -2667,6 +2704,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         doOnAnimationReadyRunnables.clear();
         selfStoriesViewsOffset = 0;
         lastStoryItem = null;
+        AyuGhostController.getInstance(currentAccount).onStoryViewerClosed(); // AyuGram
     }
 
     public void close(boolean backAnimation) {

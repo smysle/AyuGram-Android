@@ -43,6 +43,8 @@ import org.telegram.messenger.FileRefController;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
+
+import one.ayugram.ghost.AyuGhostController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
@@ -2101,6 +2103,7 @@ public class StarsController {
 
             invalidateBalance();
 
+            AyuGhostController.getInstance(currentAccount).markReadAfterAction(message.did, 0, message.mid); // AyuGram
             connectionsManager.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 if (response != null) {
                     Utilities.stageQueue.postRunnable(() -> {
