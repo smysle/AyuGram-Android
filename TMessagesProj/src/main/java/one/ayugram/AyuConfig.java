@@ -83,6 +83,47 @@ public final class AyuConfig {
         return currentSettings.ghostConfig().resolveAccount(accountUserId);
     }
 
+    public static synchronized void updateGhostAccountSettings(
+            @NonNull String accountUserId,
+            @NonNull AyuGhostAccountSettings accountSettings
+    ) {
+        AyuGhostConfig updated = currentSettings.ghostConfig()
+                .withAccountSettings(accountUserId, accountSettings);
+        updateSettings(currentSettings.withGhostModeSettings(updated.getAccounts()));
+    }
+
+    public static synchronized void setUseGlobalGhostMode(boolean useGlobal) {
+        updateSettings(currentSettings.withUseGlobalGhostMode(useGlobal));
+    }
+
+    public static synchronized void setSaveDeletedMessages(boolean enabled) {
+        updateSettings(currentSettings.withSaveDeletedMessages(enabled));
+    }
+
+    public static synchronized void setSaveMessagesHistory(boolean enabled) {
+        updateSettings(currentSettings.withSaveMessagesHistory(enabled));
+    }
+
+    public static synchronized void setSaveForBots(boolean enabled) {
+        updateSettings(currentSettings.withSaveForBots(enabled));
+    }
+
+    public static synchronized void setSemiTransparentDeletedMessages(boolean enabled) {
+        updateSettings(currentSettings.withSemiTransparentDeletedMessages(enabled));
+    }
+
+    public static synchronized void setDeletedMark(@NonNull String mark) {
+        updateSettings(currentSettings.withDeletedMark(mark));
+    }
+
+    public static synchronized void setEditedMark(@NonNull String mark) {
+        updateSettings(currentSettings.withEditedMark(mark));
+    }
+
+    public static synchronized void setShowGhostToggleInDrawer(boolean enabled) {
+        updateSettings(currentSettings.withShowGhostToggleInDrawer(enabled));
+    }
+
     @NonNull
     public static String sanitizeUrl(@NonNull String url) {
         AyuSettingsModel model = currentSettings;

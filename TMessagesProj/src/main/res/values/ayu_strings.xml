@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Overridden by :TMessagesProj_AppAyu for co-installability with official Telegram. -->
-    <string name="ayu_account_type" translatable="false">org.telegram.messenger</string>
-
     <string name="AyuAppName">AyuGram</string>
     <string name="AyuPreferences">AyuGram Preferences</string>
     <string name="AyuGhostMode">Ghost Mode</string>
@@ -10,4 +7,90 @@
     <string name="AyuFilterSettings">Message Filters</string>
     <string name="AyuUrlHygiene">URL Hygiene</string>
     <string name="AyuBackupSettings">Settings Backup</string>
+
+    <!-- Story Ghost Prompt -->
+    <string name="AyuStoryGhostPromptTitle">Enable Ghost Mode?</string>
+    <string name="AyuStoryGhostPromptBody">Ghost Mode is currently off. Enable it temporarily so viewing this story is not reported to the author?</string>
+    <string name="AyuStoryGhostPromptEnable">Enable Ghost Mode</string>
+    <string name="AyuStoryGhostPromptContinue">Continue Without</string>
+
+    <!-- Main Settings Hub -->
+    <string name="AyuGhostStatusOn">Enabled</string>
+    <string name="AyuGhostStatusOff">Disabled</string>
+    <string name="AyuGhostStatusGlobal">Global</string>
+    <string name="AyuGhostStatusPerAccount">Per-account</string>
+    <string name="AyuSpySummaryActive">Saving deleted &amp; edited messages</string>
+    <string name="AyuSpySummaryDeletedOnly">Saving deleted messages</string>
+    <string name="AyuSpySummaryEditsOnly">Saving edit history</string>
+    <string name="AyuSpySummaryOff">Disabled</string>
+    <string name="AyuQuickUiSection">Quick Actions</string>
+    <string name="AyuShowGhostToggleInMenu">Show Ghost Mode Toggle in Menu</string>
+    <string name="AyuSettingsFooter">AyuGram Android · Core Spec v1</string>
+    <string name="AyuGhostModeEnabledToast">Ghost Mode enabled</string>
+    <string name="AyuGhostModeDisabledToast">Ghost Mode disabled</string>
+
+    <!-- Ghost Mode Settings -->
+    <string name="AyuUseGlobalGhostMode">Use Global Ghost Mode</string>
+    <string name="AyuUseGlobalGhostModeInfo">When enabled, Ghost Mode settings are shared across all logged-in accounts. Disable to configure each account separately.</string>
+    <string name="AyuGhostFlagsHeader">Ghost Mode Flags</string>
+    <string name="AyuSendReadMessages">Send Read Messages</string>
+    <string name="AyuSendReadStories">Send Read Stories</string>
+    <string name="AyuSendOnlinePackets">Send Online Packets</string>
+    <string name="AyuSendUploadProgress">Send Typing &amp; Upload Progress</string>
+    <string name="AyuSendOfflineAfterOnline">Send Offline Packet After Online</string>
+    <string name="AyuGhostFlagsLockHint">Long-press any flag to lock or unlock it. Locked flags are excluded when toggling Ghost Mode with the master switch.</string>
+    <string name="AyuGhostFlagLockedToast">Flag locked — excluded from master toggle</string>
+    <string name="AyuGhostFlagUnlockedToast">Flag unlocked — controlled by master toggle</string>
+    <string name="AyuGhostBehaviorHeader">Behavior</string>
+    <string name="AyuMarkReadAfterAction">Mark Read After Action</string>
+    <string name="AyuUseScheduledMessages">Use Scheduled Messages</string>
+    <string name="AyuSendWithoutSound">Send Without Sound</string>
+    <string name="AyuSendWithoutSoundNever">Never</string>
+    <string name="AyuSendWithoutSoundInGhost">In Ghost Mode</string>
+    <string name="AyuSendWithoutSoundAlways">Always</string>
+    <string name="AyuSuggestGhostBeforeStory">Suggest Ghost Mode Before Viewing Story</string>
+    <string name="AyuGhostBehaviorInfo">When Use Scheduled Messages is enabled, messages sent while Ghost Mode is active are scheduled with a 12-second delay so you do not appear online.</string>
+
+    <!-- Spy / Message History Settings -->
+    <string name="AyuSpyHistoryHeader">Message History</string>
+    <string name="AyuSaveDeletedMessages">Save Deleted Messages</string>
+    <string name="AyuSaveEditHistory">Save Edit History</string>
+    <string name="AyuSaveForBots">Save for Bots</string>
+    <string name="AyuSemiTransparentDeleted">Semi-Transparent Deleted Messages</string>
+    <string name="AyuSpyHistoryInfo">Recalled messages and edit revisions are archived locally in an isolated database. Ephemeral, self-destructing, and content-protected messages are never saved.</string>
+    <string name="AyuSpyAppearanceHeader">Appearance</string>
+    <string name="AyuDeletedMark">Deleted Mark</string>
+    <string name="AyuEditedMark">Edited Mark</string>
+    <string name="AyuMarkNone">None</string>
+    <string name="AyuMarkHint">Enter custom mark</string>
+    <string name="AyuMarkReset">Reset</string>
+    <string name="AyuSpyAppearanceInfo">Customize the labels shown next to timestamps for recalled and edited messages.</string>
+    <string name="AyuLocalStorageHeader">Local Storage</string>
+    <string name="AyuStatsDeletedMessages">Deleted Messages</string>
+    <string name="AyuStatsEditRevisions">Edit Revisions</string>
+    <string name="AyuStatsDatabaseSize">Database Size</string>
+    <string name="AyuClearAllHistory">Clear All Saved History</string>
+    <string name="AyuClearAllHistoryConfirmTitle">Clear All Saved History?</string>
+    <string name="AyuClearAllHistoryConfirmBody">This will permanently remove all saved deleted messages and edit revisions for this account.</string>
+    <string name="AyuHistoryCleared">Saved message history cleared</string>
+    <string name="AyuLocalStorageInfo">Saved history is stored strictly on this device and is never synced or uploaded.</string>
+
+    <!-- Edit History & Deleted Messages Viewer -->
+    <string name="AyuEditHistory">Edit History</string>
+    <string name="AyuEditHistoryEmpty">No previous revisions saved for this message.</string>
+    <string name="AyuEditHistoryCountOne">1 earlier revision</string>
+    <string name="AyuEditHistoryCount">%1$d earlier revisions</string>
+    <string name="AyuEditHistoryRevision">Revision #%1$d</string>
+    <string name="AyuDeletedMessages">Deleted Messages</string>
+    <string name="AyuDeletedMessagesEmpty">No deleted messages saved in this chat.</string>
+    <string name="AyuDeletedMessagesNoResults">No deleted messages match your search.</string>
+    <string name="AyuDeletedAt">Deleted %1$s</string>
+    <string name="AyuClearDeletedMessages">Clear Deleted Messages</string>
+    <string name="AyuClearDeletedMessagesConfirmTitle">Clear Deleted Messages?</string>
+    <string name="AyuClearDeletedMessagesConfirmBody">This will remove all saved deleted messages for this chat from local storage.</string>
+    <string name="AyuDeletedMessagesCleared">Deleted messages cleared</string>
+    <string name="AyuMediaMessagePlaceholder">[Media message]</string>
+    <string name="AyuMediaMessageWithType">[Media: %1$s]</string>
+    <string name="AyuTextCopied">Text copied to clipboard</string>
+    <string name="AyuLoading">Loading...</string>
 </resources>

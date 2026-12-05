@@ -292,6 +292,8 @@ public class NotificationCenter {
     public static final int walletUpdate = totalEvents++;
     public static final int walletTransactionsUpdate = totalEvents++;
     public static final int walletStakingUpdate = totalEvents++;
+    // AyuGram
+    public static final int ayuMessageHistoryUpdated = totalEvents++;
 
     //global
     public static final int activeAccountChanged = totalEvents++;
@@ -391,6 +393,8 @@ public class NotificationCenter {
     public static final int communityPendingRequestsUpdate = totalEvents++;
     public static final int communitySwitchedCollapsed = totalEvents++;
     public static final int aiChatStyleUpdated = totalEvents++; // [AI-ALWAYS] args: dialogId
+    // AyuGram
+    public static final int ayuGhostModeChanged = totalEvents++;
 
     public static boolean alreadyLogged;
 

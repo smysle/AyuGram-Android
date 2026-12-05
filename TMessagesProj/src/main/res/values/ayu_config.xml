@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Overridden by :TMessagesProj_AppAyu for co-installability with official Telegram. -->
+    <!-- Kept outside ayu_strings.xml so TelegramStringsTask never adds it to tools:discard. -->
+    <string name="ayu_account_type" translatable="false">org.telegram.messenger</string>
+</resources>

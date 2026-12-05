@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="AyuAppName">AyuGram</string>
+    <string name="AyuPreferences">AyuGram 偏好设置</string>
+    <string name="AyuGhostMode">幽灵模式</string>
+    <string name="AyuSpySettings">消息历史与防撤回</string>
+    <string name="AyuFilterSettings">消息过滤</string>
+    <string name="AyuUrlHygiene">链接净化</string>
+    <string name="AyuBackupSettings">设置备份</string>
+
+    <!-- Story Ghost Prompt -->
+    <string name="AyuStoryGhostPromptTitle">开启幽灵模式？</string>
+    <string name="AyuStoryGhostPromptBody">幽灵模式当前处于关闭状态。是否临时开启幽灵模式，使查看此动态时不向对方发送已读状态？</string>
+    <string name="AyuStoryGhostPromptEnable">开启幽灵模式</string>
+    <string name="AyuStoryGhostPromptContinue">直接查看</string>
+
+    <!-- Main Settings Hub -->
+    <string name="AyuGhostStatusOn">已开启</string>
+    <string name="AyuGhostStatusOff">已关闭</string>
+    <string name="AyuGhostStatusGlobal">全局</string>
+    <string name="AyuGhostStatusPerAccount">按账号独立</string>
+    <string name="AyuSpySummaryActive">已开启防撤回与编辑历史</string>
+    <string name="AyuSpySummaryDeletedOnly">仅保存已撤回消息</string>
+    <string name="AyuSpySummaryEditsOnly">仅保存编辑历史</string>
+    <string name="AyuSpySummaryOff">已关闭</string>
+    <string name="AyuQuickUiSection">快捷入口</string>
+    <string name="AyuShowGhostToggleInMenu">在菜单中显示幽灵模式开关</string>
+    <string name="AyuSettingsFooter">AyuGram Android · Core Spec v1</string>
+    <string name="AyuGhostModeEnabledToast">已开启幽灵模式</string>
+    <string name="AyuGhostModeDisabledToast">已关闭幽灵模式</string>
+
+    <!-- Ghost Mode Settings -->
+    <string name="AyuUseGlobalGhostMode">全局幽灵模式</string>
+    <string name="AyuUseGlobalGhostModeInfo">开启后，所有已登录账号共享同一套幽灵模式配置；关闭后可为每个账号单独设置。</string>
+    <string name="AyuGhostFlagsHeader">幽灵模式选项</string>
+    <string name="AyuSendReadMessages">发送消息已读状态</string>
+    <string name="AyuSendReadStories">发送动态已读状态</string>
+    <string name="AyuSendOnlinePackets">发送在线状态包</string>
+    <string name="AyuSendUploadProgress">发送正在输入与上传状态</string>
+    <string name="AyuSendOfflineAfterOnline">上线后自动发送离线包</string>
+    <string name="AyuGhostFlagsLockHint">长按任意选项可锁定或解锁。已锁定的选项在切换幽灵模式总开关时将保持不变。</string>
+    <string name="AyuGhostFlagLockedToast">已锁定该选项 — 不受总开关影响</string>
+    <string name="AyuGhostFlagUnlockedToast">已解锁该选项 — 随总开关同步切换</string>
+    <string name="AyuGhostBehaviorHeader">发送与交互行为</string>
+    <string name="AyuMarkReadAfterAction">互动后标记为已读</string>
+    <string name="AyuUseScheduledMessages">使用定时消息发送</string>
+    <string name="AyuSendWithoutSound">静音发送消息</string>
+    <string name="AyuSendWithoutSoundNever">从不</string>
+    <string name="AyuSendWithoutSoundInGhost">仅在幽灵模式下</string>
+    <string name="AyuSendWithoutSoundAlways">始终</string>
+    <string name="AyuSuggestGhostBeforeStory">查看动态前提示开启幽灵模式</string>
+    <string name="AyuGhostBehaviorInfo">开启「使用定时消息发送」后，在幽灵模式下发送消息会自动延迟 12 秒定时发出，避免触发在线状态。</string>
+
+    <!-- Spy / Message History Settings -->
+    <string name="AyuSpyHistoryHeader">消息历史</string>
+    <string name="AyuSaveDeletedMessages">保存已撤回消息</string>
+    <string name="AyuSaveEditHistory">保存编辑历史</string>
+    <string name="AyuSaveForBots">同时保存机器人对话</string>
+    <string name="AyuSemiTransparentDeleted">半透明显示已撤回消息</string>
+    <string name="AyuSpyHistoryInfo">已撤回的消息与编辑记录保存在本地独立数据库中。阅后即焚、定时自毁以及禁止保存内容的消息不会被记录。</string>
+    <string name="AyuSpyAppearanceHeader">外观标记</string>
+    <string name="AyuDeletedMark">撤回标记</string>
+    <string name="AyuEditedMark">编辑标记</string>
+    <string name="AyuMarkNone">无</string>
+    <string name="AyuMarkHint">输入自定义标记</string>
+    <string name="AyuMarkReset">重置</string>
+    <string name="AyuSpyAppearanceInfo">自定义显示在已撤回和已编辑消息时间戳旁的标记文本。</string>
+    <string name="AyuLocalStorageHeader">本地存储</string>
+    <string name="AyuStatsDeletedMessages">已保存撤回消息</string>
+    <string name="AyuStatsEditRevisions">已保存编辑记录</string>
+    <string name="AyuStatsDatabaseSize">数据库占用空间</string>
+    <string name="AyuClearAllHistory">清空全部本地历史</string>
+    <string name="AyuClearAllHistoryConfirmTitle">清空全部本地历史？</string>
+    <string name="AyuClearAllHistoryConfirmBody">此操作将永久删除当前账号下所有已保存的撤回消息与编辑记录。</string>
+    <string name="AyuHistoryCleared">已清空保存的消息历史</string>
+    <string name="AyuLocalStorageInfo">保存的历史记录仅存于本机设备，不会同步或上传。</string>
+
+    <!-- Edit History & Deleted Messages Viewer -->
+    <string name="AyuEditHistory">编辑历史</string>
+    <string name="AyuEditHistoryEmpty">该消息暂无保存的历史版本。</string>
+    <string name="AyuEditHistoryCountOne">1 条历史记录</string>
+    <string name="AyuEditHistoryCount">%1$d 条历史记录</string>
+    <string name="AyuEditHistoryRevision">历史版本 #%1$d</string>
+    <string name="AyuDeletedMessages">已撤回消息</string>
+    <string name="AyuDeletedMessagesEmpty">此会话暂无保存的已撤回消息。</string>
+    <string name="AyuDeletedMessagesNoResults">未找到匹配的已撤回消息。</string>
+    <string name="AyuDeletedAt">撤回于 %1$s</string>
+    <string name="AyuClearDeletedMessages">清空已撤回消息</string>
+    <string name="AyuClearDeletedMessagesConfirmTitle">清空已撤回消息？</string>
+    <string name="AyuClearDeletedMessagesConfirmBody">此操作将移除此会话在本地保存的所有已撤回消息。</string>
+    <string name="AyuDeletedMessagesCleared">已清空该会话的撤回消息</string>
+    <string name="AyuMediaMessagePlaceholder">[媒体消息]</string>
+    <string name="AyuMediaMessageWithType">[媒体: %1$s]</string>
+    <string name="AyuTextCopied">已复制到剪贴板</string>
+    <string name="AyuLoading">加载中…</string>
+</resources>
