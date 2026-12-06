@@ -218,6 +218,58 @@ public final class AyuConfig {
         updateSettings(currentSettings.withLinkPreviewRules(rules));
     }
 
+    public static synchronized void setStreamerMode(boolean enabled) {
+        updateSettings(currentSettings.withStreamerMode(enabled));
+    }
+
+    public static synchronized void setShowStreamerToggleInDrawer(boolean enabled) {
+        updateSettings(currentSettings.withShowStreamerToggleInDrawer(enabled));
+    }
+
+    public static synchronized void setDisableAds(boolean enabled) {
+        updateSettings(currentSettings.withDisableAds(enabled));
+    }
+
+    public static synchronized void setDisableStories(boolean enabled) {
+        updateSettings(currentSettings.withDisableStories(enabled));
+    }
+
+    public static synchronized void setShowPeerId(int mode) {
+        updateSettings(currentSettings.withShowPeerId(mode));
+    }
+
+    public static synchronized void setShowMessageSeconds(boolean enabled) {
+        updateSettings(currentSettings.withShowMessageSeconds(enabled));
+    }
+
+    public static synchronized void setShowForwardedOriginalDate(boolean enabled) {
+        updateSettings(currentSettings.withShowForwardedOriginalDate(enabled));
+    }
+
+    public static synchronized void setDisableGreetingSticker(boolean enabled) {
+        updateSettings(currentSettings.withDisableGreetingSticker(enabled));
+    }
+
+    public static synchronized void setHideNotificationCounters(boolean enabled) {
+        updateSettings(currentSettings.withHideNotificationCounters(enabled));
+    }
+
+    public static synchronized void setHideNotificationBadge(boolean enabled) {
+        updateSettings(currentSettings.withHideNotificationBadge(enabled));
+    }
+
+    public static synchronized void setFilterZalgo(boolean enabled) {
+        updateSettings(currentSettings.withFilterZalgo(enabled));
+    }
+
+    public static synchronized void setBlockDangerousAutoDownload(boolean enabled) {
+        updateSettings(currentSettings.withBlockDangerousAutoDownload(enabled));
+    }
+
+    public static synchronized void setAppIcon(@NonNull String appIcon) {
+        updateSettings(currentSettings.withAppIcon(appIcon != null ? appIcon : "default"));
+    }
+
     @NonNull
     public static String sanitizeUrl(@NonNull String url) {
         AyuSettingsModel model = currentSettings;

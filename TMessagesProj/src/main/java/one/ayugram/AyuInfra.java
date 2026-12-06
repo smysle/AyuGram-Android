@@ -8,6 +8,7 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 
 import one.ayugram.data.AyuHistoryDatabase;
+import one.ayugram.polish.AyuAppIconBridge;
 
 /**
  * Bootstrap entry point for AyuGram Android infrastructure inside {@code :TMessagesProj}.
@@ -26,6 +27,11 @@ public final class AyuInfra {
         Context appContext = context.getApplicationContext();
         AyuSecrets.init(appContext);
         AyuConfig.init(appContext);
+        try {
+            AyuAppIconBridge.reconcileLauncherIconOnStartup();
+        } catch (Throwable t) {
+            FileLog.e("AyuInfra: failed to reconcile launcher icon", t);
+        }
         try {
             AyuHistoryDatabase.init(appContext);
         } catch (Throwable t) {

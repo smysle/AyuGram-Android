@@ -247,6 +247,45 @@ data class AyuSettingsModel(
     fun withLinkPreviewRules(rules: List<LinkPreviewRule>): AyuSettingsModel =
         copy(linkPreviewRules = rules.toList())
 
+    fun withStreamerMode(enabled: Boolean): AyuSettingsModel =
+        copy(streamerMode = enabled)
+
+    fun withShowStreamerToggleInDrawer(enabled: Boolean): AyuSettingsModel =
+        copy(showStreamerToggleInDrawer = enabled)
+
+    fun withDisableAds(enabled: Boolean): AyuSettingsModel =
+        copy(disableAds = enabled)
+
+    fun withDisableStories(enabled: Boolean): AyuSettingsModel =
+        copy(disableStories = enabled)
+
+    fun withShowPeerId(mode: Int): AyuSettingsModel =
+        copy(showPeerId = mode)
+
+    fun withShowMessageSeconds(enabled: Boolean): AyuSettingsModel =
+        copy(showMessageSeconds = enabled)
+
+    fun withShowForwardedOriginalDate(enabled: Boolean): AyuSettingsModel =
+        copy(showForwardedOriginalDate = enabled)
+
+    fun withDisableGreetingSticker(enabled: Boolean): AyuSettingsModel =
+        copy(disableGreetingSticker = enabled)
+
+    fun withHideNotificationCounters(enabled: Boolean): AyuSettingsModel =
+        copy(hideNotificationCounters = enabled)
+
+    fun withHideNotificationBadge(enabled: Boolean): AyuSettingsModel =
+        copy(hideNotificationBadge = enabled)
+
+    fun withFilterZalgo(enabled: Boolean): AyuSettingsModel =
+        copy(filterZalgo = enabled)
+
+    fun withBlockDangerousAutoDownload(enabled: Boolean): AyuSettingsModel =
+        copy(blockDangerousAutoDownload = enabled)
+
+    fun withAppIcon(icon: String): AyuSettingsModel =
+        copy(appIcon = icon)
+
     fun validated(): AyuSettingsModel {
         val cleanedGhost = LinkedHashMap<String, AyuGhostAccountSettings>()
         for ((key, value) in ghostModeSettings) {
