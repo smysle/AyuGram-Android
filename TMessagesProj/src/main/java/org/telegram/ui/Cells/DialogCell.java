@@ -64,6 +64,8 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ChatThemeController;
+// AyuGram
+import one.ayugram.filters.AyuFilterController;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -1822,6 +1824,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         } else if (!useForceThreeLines && !SharedConfig.useThreeLinesLayout && currentDialogFolderId != 0) {
                             checkMessage = false;
                             messageString = formatArchivedDialogNames();
+                        } else if (currentDialogFolderId == 0 && currentDialogCommunityId == 0 && isAyuPreviewMessageFiltered()) {
+                            // AyuGram
+                            messageString = LocaleController.getString(R.string.AyuFilteredMessagePreview);
+                            currentMessagePaint = Theme.dialogs_messagePrintingPaint[paintIndex];
+                            thumbsCount = 0;
                         } else if (message.messageOwner instanceof TLRPC.TL_messageService && (!MessageObject.isTopicActionMessage(message) || message.messageOwner.action instanceof TLRPC.TL_messageActionTopicCreate)) {
                             if (message.messageOwner.action instanceof TLRPC.TL_messageActionPhoneCall) {
                                 final TLRPC.TL_messageActionPhoneCall actionPhoneCall = (TLRPC.TL_messageActionPhoneCall) message.messageOwner.action;
@@ -6279,6 +6286,23 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         void openHiddenStories();
     }
 
+    // AyuGram
+    private boolean isAyuPreviewMessageFiltered() {
+        AyuFilterController controller = AyuFilterController.getInstance(currentAccount);
+        if (message != null && controller.isMessageFiltered(message)) {
+            return true;
+        }
+        if (groupMessages != null && !groupMessages.isEmpty()) {
+            for (int i = 0, n = groupMessages.size(); i < n; i++) {
+                MessageObject gm = groupMessages.get(i);
+                if (gm != null && controller.isMessageFiltered(gm)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private class DialogUpdateHelper {
 
         public long lastDrawnDialogId;
@@ -6292,6 +6316,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         public int lastTopicsCount;
         public boolean lastDrawnPinned;
         public boolean lastDrawnHasCall;
+        // AyuGram
+        private int lastAyuFilterVersion = -1;
 
 
         public float typingProgres;
@@ -6359,6 +6385,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             int draftHash = draftMessage == null ? 0 : draftMessage.message.hashCode() + (draftMessage.reply_to != null ? (draftMessage.reply_to.reply_to_msg_id << 16) : 0);
             boolean hasCall = chat != null && chat.call_active && chat.call_not_empty;
             boolean translated = MessagesController.getInstance(currentAccount).getTranslateController().isTranslatingDialog(currentDialogId);
+            // AyuGram
+            int ayuFilterVersion = AyuFilterController.getInstance(currentAccount).getRevision();
             if (lastDrawnSizeHash == sizeHash &&
                     lastDrawnMessageId == messageHash &&
                     lastDrawnTranslated == translated &&
@@ -6370,6 +6398,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     draftHash == lastDrawnDraftHash &&
                     lastDrawnPinned == drawPin &&
                     lastDrawnHasCall == hasCall &&
+                    lastAyuFilterVersion == ayuFilterVersion &&
                     DialogCell.this.draftVoice == draftVoice) {
                 return false;
             }
@@ -6406,6 +6435,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             lastDrawnPinned = drawPin;
             lastDrawnHasCall = hasCall;
             lastDrawnTranslated = translated;
+            // AyuGram
+            lastAyuFilterVersion = ayuFilterVersion;
 
             return true;
         }

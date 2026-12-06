@@ -66,6 +66,9 @@ import androidx.core.graphics.drawable.IconCompat;
 
 import com.google.common.collect.Lists;
 
+// AyuGram
+import one.ayugram.filters.AyuFilterController;
+
 import org.telegram.messenger.support.LongSparseIntArray;
 import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.messenger.utils.tlutils.TlUtils;
@@ -1148,6 +1151,11 @@ public class NotificationsController extends BaseController implements Notificat
                     }
                     continue;
                 }
+                // AyuGram
+                if (messageObject != null && !messageObject.isOauthPush
+                        && AyuFilterController.getInstance(currentAccount).isMessageFiltered(messageObject)) {
+                    continue;
+                }
                 if (messageObject.isStoryPush) {
                     long date = messageObject.messageOwner == null ? System.currentTimeMillis() : messageObject.messageOwner.date * 1000L;
                     long dialogId = messageObject.getDialogId();
@@ -1614,6 +1622,10 @@ public class NotificationsController extends BaseController implements Notificat
                         continue;
                     }
                     MessageObject messageObject = new MessageObject(currentAccount, message, false, false);
+                    // AyuGram
+                    if (AyuFilterController.getInstance(currentAccount).isMessageFiltered(messageObject)) {
+                        continue;
+                    }
                     if (isPersonalMessage(messageObject)) {
                         personalCount++;
                     }
@@ -1684,6 +1696,11 @@ public class NotificationsController extends BaseController implements Notificat
             if (push != null) {
                 for (int a = 0; a < push.size(); a++) {
                     MessageObject messageObject = push.get(a);
+                    // AyuGram
+                    if (messageObject != null && !messageObject.isOauthPush
+                            && AyuFilterController.getInstance(currentAccount).isMessageFiltered(messageObject)) {
+                        continue;
+                    }
                     int mid = messageObject.getId();
                     if (pushMessagesDict.indexOfKey(mid) >= 0) {
                         continue;

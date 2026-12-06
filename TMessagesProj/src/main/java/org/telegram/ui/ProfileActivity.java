@@ -154,6 +154,8 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LanguageDetector;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
+// AyuGram
+import one.ayugram.filters.AyuFilterController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
@@ -470,6 +472,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private ActionBarMenuSubItem setUsernameItem;
     private ImageView ttlIconView;
     private ActionBarMenuSubItem autoDeleteItem;
+    // AyuGram
+    private ActionBarMenuSubItem ayuShadowBanItem;
     AutoDeletePopupWrapper autoDeletePopupWrapper;
     protected float headerShadowAlpha = 1.0f;
     private int actionBarBackgroundColor;
@@ -617,6 +621,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private final static int enable_no_forwards = 46;
     private final static int disable_no_forwards = 47;
     private final static int send_money = 48;
+    // AyuGram
+    private final static int ayu_shadow_ban = 100;
 
     private Rect rect = new Rect();
 
@@ -2573,6 +2579,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     finishFragment();
                 } else if (id == block_contact) {
                     onBlockContactClicked(false);
+                } else if (id == ayu_shadow_ban) {
+                    // AyuGram
+                    long signedPeerId = userId != 0 ? userId : (chatId != 0 ? -chatId : 0L);
+                    if (signedPeerId != 0L) {
+                        boolean shadowBanned = AyuFilterController.getInstance(currentAccount).toggleShadowBan(signedPeerId);
+                        if (ayuShadowBanItem != null) {
+                            ayuShadowBanItem.setText(LocaleController.getString(shadowBanned ? R.string.AyuRemoveShadowBan : R.string.AyuShadowBan));
+                        }
+                        BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(
+                                shadowBanned ? R.raw.ic_ban : R.raw.ic_unban,
+                                LocaleController.getString(shadowBanned ? R.string.AyuShadowBanAdded : R.string.AyuShadowBanRemoved)
+                        ).show();
+                    }
                 } else if (id == add_contact) {
                     TLRPC.User user = getMessagesController().getUser(userId);
                     Bundle args = new Bundle();
@@ -12369,6 +12388,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         Context context = actionBar.getContext();
         otherItem.removeAllSubItems();
+        // AyuGram
+        ayuShadowBanItem = null;
         animatingItem = null;
 
         editItemVisible = false;
@@ -12494,6 +12515,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (!isBot && getContactsController().contactsDict.get(userId) != null) {
                     otherItem.addSubItem(add_shortcut, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut));
                 }
+                // AyuGram
+                if (!user.self) {
+                    boolean isShadowBanned = AyuFilterController.getInstance(currentAccount).isShadowBanned(userId);
+                    ayuShadowBanItem = otherItem.addSubItem(ayu_shadow_ban, R.drawable.msg_block, LocaleController.getString(isShadowBanned ? R.string.AyuRemoveShadowBan : R.string.AyuShadowBan));
+                }
             }
         } else if (chatId != 0) {
             TLRPC.Chat chat = getMessagesController().getChat(chatId);
@@ -12587,6 +12613,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             otherItem.addSubItem(leave_group, R.drawable.msg_leave, LocaleController.getString(R.string.LeaveChannel));
                             leaveAction = true;
                         }
+                    }
+                    // AyuGram
+                    if (ChatObject.isChannelAndNotMegaGroup(chat)) {
+                        boolean isShadowBanned = AyuFilterController.getInstance(currentAccount).isShadowBanned(-chatId);
+                        ayuShadowBanItem = otherItem.addSubItem(ayu_shadow_ban, R.drawable.msg_block, LocaleController.getString(isShadowBanned ? R.string.AyuRemoveShadowBan : R.string.AyuShadowBan));
                     }
                 }
             } else {

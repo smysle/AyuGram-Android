@@ -82,6 +82,7 @@ import android.text.style.URLSpan;
 import android.util.Pair;
 import android.util.Property;
 import android.util.SparseArray;
+import android.util.SparseBooleanArray;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -119,10 +120,15 @@ import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.ColorUtils;
 
+import one.ayugram.AyuConfig;
 import one.ayugram.data.AyuMessagesController;
+import one.ayugram.filters.AyuFilterController;
 import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.translator.AyuTranslateBridge;
 import one.ayugram.ui.AyuDeletedMessagesActivity;
 import one.ayugram.ui.AyuEditHistorySheet;
+import one.ayugram.ui.AyuFilterEditorDialog;
+import one.ayugram.ui.AyuFilteredMessageCell;
 import androidx.core.graphics.Insets;
 import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
@@ -1309,6 +1315,13 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
     // AyuGram
     public final static int OPTION_AYU_EDIT_HISTORY = 200;
+    public final static int OPTION_AYU_ADD_FILTER = 201;
+    public final static int OPTION_AYU_SHADOW_BAN = 202;
+
+    private final SparseBooleanArray ayuRevealedIds = new SparseBooleanArray();
+    private final SparseBooleanArray ayuFilterEvalCache = new SparseBooleanArray();
+    private final SparseIntArray ayuFilterEvalGroupSizes = new SparseIntArray();
+    private int ayuFilterEvalRevision = -1;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -1833,7 +1846,7 @@ public class ChatActivity extends BaseFragment implements
                     if (!selected && selectedMessagesIds[0].indexOfKey(messageObject.getId()) < 0 && selectedMessagesIds[1].indexOfKey(messageObject.getId()) < 0) {
                         return;
                     }
-                    if (messageObject.contentType == 0) {
+                    if (messageObject.contentType == 0 && !isAyuMessageFiltered(messageObject)) {
                         if (selected && selectedMessagesIds[0].size() + selectedMessagesIds[1].size() >= 100) {
                             limitReached = true;
                         } else {
@@ -1856,7 +1869,7 @@ public class ChatActivity extends BaseFragment implements
                 int i = position - chatAdapter.messagesStartRow;
                 if (i >= 0 && i < messages.size()) {
                     MessageObject messageObject = messages.get(i);
-                    if (messageObject.contentType == 0) {
+                    if (messageObject.contentType == 0 && !isAyuMessageFiltered(messageObject)) {
                         if (!unselect && alreadySelectedMessagesIds.get(messageObject.getId(), null) == null) {
                             return true;
                         }
@@ -1873,7 +1886,7 @@ public class ChatActivity extends BaseFragment implements
                 int i = position - chatAdapter.messagesStartRow;
                 if (i >= 0 && i < messages.size()) {
                     MessageObject messageObject = messages.get(i);
-                    if (messageObject.contentType == 0 && messageObject.hasValidGroupId()) {
+                    if (messageObject.contentType == 0 && !isAyuMessageFiltered(messageObject) && messageObject.hasValidGroupId()) {
                         MessageObject.GroupedMessages groupedMessages = groupedMessagesMap.get(messageObject.getGroupId());
                         if (groupedMessages != null) {
                             MessageObject messageObject1 = groupedMessages.messages.get(selectionTop ? 0 : groupedMessages.messages.size() - 1);
@@ -1945,6 +1958,10 @@ public class ChatActivity extends BaseFragment implements
                 AndroidUtilities.runOnUIThread(() -> {
                     scrollToMessageId(messageId, 0, true, 0, true, 0);
                 }, 16);
+                return;
+            }
+            // AyuGram
+            if (view instanceof AyuFilteredMessageCell) {
                 return;
             }
             if (actionBar.isActionModeShowed() || isReport()) {
@@ -3030,7 +3047,10 @@ public class ChatActivity extends BaseFragment implements
             .addGlobal(NotificationCenter.invalidateMotionBackground)
             .addGlobal(NotificationCenter.didSetNewWallpapper)
             .addGlobal(NotificationCenter.didApplyNewTheme)
-            .addGlobal(NotificationCenter.goingToPreviewTheme);
+            .addGlobal(NotificationCenter.goingToPreviewTheme)
+            // AyuGram
+            .addGlobal(NotificationCenter.ayuFiltersUpdated)
+            .addGlobal(NotificationCenter.ayuTranslationSettingsChanged);
 
         if (chatMode == MODE_EDIT_BUSINESS_LINK) {
             observersGroup.add(NotificationCenter.businessLinksUpdated);
@@ -3042,6 +3062,7 @@ public class ChatActivity extends BaseFragment implements
         super.onFragmentCreate();
 
         // AyuGram
+        AyuFilterController.getInstance(currentAccount).ensureLoaded();
         if (dialog_id != 0) {
             AyuMessagesController.getInstance(currentAccount).preloadDialogCache(dialog_id);
         }
@@ -5877,6 +5898,13 @@ public class ChatActivity extends BaseFragment implements
                         canvas.translate(child.getX(), child.getY());
                         unsupportedCell.drawBackground(canvas);
                         canvas.restore();
+                    } else if (child instanceof AyuFilteredMessageCell) {
+                        // AyuGram
+                        AyuFilteredMessageCell filteredCell = (AyuFilteredMessageCell) child;
+                        canvas.save();
+                        canvas.translate(child.getX(), child.getY());
+                        filteredCell.drawBackground(canvas);
+                        canvas.restore();
                     } else if (chatAdapter.isBot && child instanceof BotHelpCell) {
                         BotHelpCell botCell = (BotHelpCell) child;
                         float top = (getMeasuredHeight() - chatListViewPaddingTop - blurredViewBottomOffset) / 2 - child.getMeasuredHeight() / 2 + chatListViewPaddingTop;
@@ -6778,6 +6806,10 @@ public class ChatActivity extends BaseFragment implements
                     int index = position - chatAdapter.messagesStartRow;
                     if (index >= 0 && index < chatAdapter.getMessages().size()) {
                         MessageObject message = chatAdapter.getMessages().get(index);
+                        // AyuGram
+                        if (isAyuMessageFiltered(message)) {
+                            return false;
+                        }
                         MessageObject.GroupedMessages group = getValidGroupedMessage(message);
                         if (group != null) {
                             MessageObject.GroupedMessagePosition pos = group.getPosition(message);
@@ -6903,6 +6935,10 @@ public class ChatActivity extends BaseFragment implements
                     int idx = position - chatAdapter.messagesStartRow;
                     if (idx >= 0 && idx < chatAdapter.getMessages().size()) {
                         MessageObject message = chatAdapter.getMessages().get(idx);
+                        // AyuGram
+                        if (isAyuMessageFiltered(message)) {
+                            return 1000;
+                        }
                         MessageObject.GroupedMessages groupedMessages = getValidGroupedMessage(message);
                         if (groupedMessages != null) {
                             return groupedMessages.getPosition(message).spanSize;
@@ -10095,7 +10131,7 @@ public class ChatActivity extends BaseFragment implements
         translateButton = new TranslateButton(getContext(), this, themeDelegate) {
             @Override
             protected void onButtonClick() {
-                if (getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation) {
+                if (getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation || AyuTranslateBridge.isCustomProviderActive()) {
                     getMessagesController().getTranslateController().toggleTranslatingDialog(getDialogId());
                 } else {
                     MessagesController.getNotificationsSettings(currentAccount).edit().putInt("dialog_show_translate_count" + getDialogId(), 14).commit();
@@ -15023,11 +15059,18 @@ public class ChatActivity extends BaseFragment implements
             }
 
             final TL_account.getWebPagePreview req = new TL_account.getWebPagePreview();
+            final String ayuOriginalMessage;
             if (textToCheck instanceof String) {
-                req.message = (String) textToCheck;
+                ayuOriginalMessage = (String) textToCheck;
             } else {
-                req.message = textToCheck.toString();
+                ayuOriginalMessage = textToCheck.toString();
             }
+            // AyuGram
+            final String ayuRewrittenMessage = currentEncryptedChat == null
+                    ? rewriteAyuPreviewUrlsInText(ayuOriginalMessage)
+                    : ayuOriginalMessage;
+            final boolean ayuPreviewRewritten = !TextUtils.equals(ayuRewrittenMessage, ayuOriginalMessage);
+            req.message = ayuRewrittenMessage;
             if (foundWebPage != null && req.message.equals(foundWebPage.displayedText)) {
                 return;
             }
@@ -15038,10 +15081,12 @@ public class ChatActivity extends BaseFragment implements
                 }
                 if (success) {
                     foundWebPage = webpage;
-                    foundWebPage.display_url = req.message;
+                    foundWebPage.display_url = ayuPreviewRewritten
+                            ? (!TextUtils.isEmpty(firstUrl) ? firstUrl : ayuOriginalMessage)
+                            : req.message;
                     if (foundWebPage instanceof TLRPC.TL_webPage || foundWebPage instanceof TLRPC.TL_webPagePending) {
                         if (foundWebPage instanceof TLRPC.TL_webPagePending) {
-                            pendingLinkSearchString = req.message;
+                            pendingLinkSearchString = ayuPreviewRewritten ? ayuOriginalMessage : req.message;
                         }
                         if (currentEncryptedChat != null && foundWebPage instanceof TLRPC.TL_webPagePending) {
                             foundWebPage.url = req.message;
@@ -16874,6 +16919,12 @@ public class ChatActivity extends BaseFragment implements
                 unsupportedCell.setVisiblePart(
                     view.getY() + (isKeyboardVisible() ? chatListView.getTop() : actionBar.getMeasuredHeight()) - contentView.getBackgroundTranslationY() - (1f - contentPanTranslationT) * chatListViewPaddingTop,
                     contentView.getBackgroundSizeY());
+            } else if (view instanceof AyuFilteredMessageCell) {
+                // AyuGram
+                AyuFilteredMessageCell filteredCell = (AyuFilteredMessageCell) view;
+                filteredCell.setVisiblePart(
+                    view.getY() + (isKeyboardVisible() ? chatListView.getTop() : actionBar.getMeasuredHeight()) - contentView.getBackgroundTranslationY() - (1f - contentPanTranslationT) * chatListViewPaddingTop,
+                    contentView.getBackgroundSizeY());
             }
 
             ChatMessageCell messageCell = null;
@@ -17070,6 +17121,13 @@ public class ChatActivity extends BaseFragment implements
                 ((UserInfoCell) view).setVisiblePart(visibleTop, visibleBackgroundHeight);
             } else if (view instanceof BotAskCell) {
                 ((BotAskCell) view).setVisiblePart(visibleTop, visibleBackgroundHeight);
+            } else if (view instanceof AyuFilteredMessageCell) {
+                // AyuGram
+                messageObject = ((AyuFilteredMessageCell) view).getMessageObject();
+                if (messageObject != null && messageObject.getDialogId() == dialog_id && messageObject.getId() > maxVisibleId) {
+                    maxVisibleId = messageObject.getId();
+                    maxVisibleMessageObject = messageObject;
+                }
             }
             if (isAllChats()) {
                 final int topicBottom = hasTopicSeparator ? top + view.getPaddingTop() : bottom;
@@ -23634,6 +23692,42 @@ public class ChatActivity extends BaseFragment implements
             if (args.length == 0 || (args[0] instanceof Long && ((Long) args[0] == dialog_id || (Long) args[0] == 0L))) {
                 updateVisibleRows();
             }
+        } else if (id == NotificationCenter.ayuFiltersUpdated) {
+            // AyuGram
+            clearAyuFilterEvalCache();
+            if (chatAdapter != null) {
+                chatAdapter.notifyDataSetChanged(false);
+            }
+            updatePinnedMessageView(true);
+        } else if (id == NotificationCenter.ayuTranslationSettingsChanged) {
+            // AyuGram
+            for (int i = 0, n = messages.size(); i < n; i++) {
+                MessageObject msg = messages.get(i);
+                if (msg != null && (msg.translated || (msg.messageOwner != null && msg.messageOwner.translatedText != null))) {
+                    msg.updateTranslation(true);
+                }
+            }
+            if (chatAdapter != null && chatAdapter.filteredMessages != null) {
+                for (int i = 0, n = chatAdapter.filteredMessages.size(); i < n; i++) {
+                    MessageObject msg = chatAdapter.filteredMessages.get(i);
+                    if (msg != null && (msg.translated || (msg.messageOwner != null && msg.messageOwner.translatedText != null))) {
+                        msg.updateTranslation(true);
+                    }
+                }
+            }
+            if (pinnedMessageObjects != null && !pinnedMessageObjects.isEmpty()) {
+                for (MessageObject pinned : pinnedMessageObjects.values()) {
+                    if (pinned != null && (pinned.translated || (pinned.messageOwner != null && pinned.messageOwner.translatedText != null))) {
+                        pinned.updateTranslation(true);
+                    }
+                }
+            }
+            if (threadMessageObject != null && (threadMessageObject.translated || (threadMessageObject.messageOwner != null && threadMessageObject.messageOwner.translatedText != null))) {
+                threadMessageObject.updateTranslation(true);
+            }
+            updateVisibleRows();
+            updatePinnedMessageView(true);
+            updateTopPanel(true);
         } else if (id == NotificationCenter.messagesDeleted) {
             boolean scheduled = (Boolean) args[2];
             if (scheduled != (chatMode == MODE_SCHEDULED)) {
@@ -24151,6 +24245,15 @@ public class ChatActivity extends BaseFragment implements
         } else if (id == NotificationCenter.screenshotTook) {
             updateInformationForScreenshotDetector();
         } else if (id == NotificationCenter.blockedUsersDidLoad) {
+            // AyuGram
+            AyuFilterController.getInstance(currentAccount).syncBlockedPeersFromController();
+            if (AyuConfig.getSettings().getHideFromBlocked() || AyuConfig.getSettings().getHideRepliesToBlocked()) {
+                clearAyuFilterEvalCache();
+                if (chatAdapter != null) {
+                    chatAdapter.notifyDataSetChanged(false);
+                }
+                updatePinnedMessageView(true);
+            }
             if (currentUser != null && !UserObject.isReplyUser(currentUser)) {
                 boolean oldValue = userBlocked;
                 userBlocked = getMessagesController().blockePeers.indexOfKey(currentUser.id) >= 0;
@@ -24756,6 +24859,14 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
                 updateVisibleRows();
+                // AyuGram
+                if (AyuConfig.getSettings().getHideRepliesToBlocked()) {
+                    clearAyuFilterEvalCache();
+                    if (chatAdapter != null) {
+                        chatAdapter.notifyDataSetChanged(false);
+                    }
+                    updatePinnedMessageView(true);
+                }
             } else if (waitingForReplies.size() != 0 && ChatObject.isChannel(currentChat) && !currentChat.megagroup && chatInfo != null && did == -chatInfo.linked_chat_id) {
                 checkWaitingForReplies();
             }
@@ -24933,7 +25044,14 @@ public class ChatActivity extends BaseFragment implements
                             }
                             fallbackFieldPanel();
                         } else {
+                            // AyuGram: preserve original unrewritten URL in display_url when preview was rewritten
+                            String prevDisplayUrl = foundWebPage != null ? foundWebPage.display_url : null;
                             foundWebPage = webPage;
+                            if (AyuConfig.getSettings().getImproveLinkPreviews()
+                                    && !TextUtils.isEmpty(prevDisplayUrl)
+                                    && !TextUtils.equals(prevDisplayUrl, foundWebPage.url)) {
+                                foundWebPage.display_url = prevDisplayUrl;
+                            }
                             if (messagePreviewParams != null) {
                                 messagePreviewParams.updateLink(currentAccount, foundWebPage, chatActivityEnterView.getFieldText(), replyingMessageObject == threadMessageObject ? null : replyingMessageObject, replyingQuote, editingMessageObject);
                             }
@@ -28294,6 +28412,8 @@ public class ChatActivity extends BaseFragment implements
                     messageObject.reactionsChanged |= old.isBotPendingDraft && !messageObject.isBotPendingDraft;
                     messageObject.copyStableParams(old);
                     messages.set(index, messageObject);
+                    // AyuGram
+                    invalidateAyuFilterCacheForMessage(messageObject);
                     if (chatAdapter != null && !chatAdapter.isFiltered) {
                         chatAdapter.updateRowAtPosition(chatAdapter.messagesStartRow + index);
                     }
@@ -28371,6 +28491,14 @@ public class ChatActivity extends BaseFragment implements
                     groupedMessagesMap.remove(groupedMessages.groupId);
                 } else {
                     groupedMessages.calculate();
+                    // AyuGram
+                    for (int k = 0, kn = groupedMessages.messages.size(); k < kn; k++) {
+                        MessageObject gm = groupedMessages.messages.get(k);
+                        if (gm != null) {
+                            ayuFilterEvalCache.delete(gm.getId());
+                            ayuFilterEvalGroupSizes.delete(gm.getId());
+                        }
+                    }
                     final MessageObject messageObject = groupedMessages.messages.get(groupedMessages.messages.size() - 1);
                     final int index = messages.indexOf(messageObject);
                     if (index >= 0) {
@@ -29876,8 +30004,10 @@ public class ChatActivity extends BaseFragment implements
             pinnedMessageObject = null;
             pinned_msg_id = 0;
         }
-        TL_keyboard.KeyboardInlineButton botButton = pinnedButton(pinnedMessageObject);
-        String callLink = callLink(pinnedMessageObject);
+        // AyuGram
+        final boolean ayuPinnedFiltered = pinnedMessageObject != null && isAyuMessageFiltered(pinnedMessageObject);
+        TL_keyboard.KeyboardInlineButton botButton = ayuPinnedFiltered ? null : pinnedButton(pinnedMessageObject);
+        String callLink = ayuPinnedFiltered ? null : callLink(pinnedMessageObject);
         pinnedMessageButtonShown = botButton != null || !TextUtils.isEmpty(callLink);
         SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
         if ((threadMessageObject == null || isTopic) && (chatInfo == null && userInfo == null || pinned_msg_id == 0 || !pinnedMessageIds.isEmpty() && pinnedMessageIds.get(0) == preferences.getInt("pin_" + dialog_id, 0)) || isReport() || actionBar != null && (actionBar.isActionModeShowed() || actionBar.isSearchFieldVisible())) {
@@ -30010,7 +30140,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 boolean noImage;
                 int prevMargin = layoutParams1.leftMargin;
-                if (noImage = (photoSize == null || photoSize instanceof TLRPC.TL_photoSizeEmpty || photoSize.location instanceof TLRPC.TL_fileLocationUnavailable || pinnedMessageObject.isAnyKindOfSticker() || pinnedMessageObject.isSecretMedia())) {
+                if (noImage = (ayuPinnedFiltered || photoSize == null || photoSize instanceof TLRPC.TL_photoSizeEmpty || photoSize.location instanceof TLRPC.TL_fileLocationUnavailable || pinnedMessageObject.isAnyKindOfSticker() || pinnedMessageObject.isSecretMedia())) {
                     pinnedImageLocation = null;
                     pinnedImageLocationObject = null;
                     pinnedImageHasBlur = false;
@@ -30140,6 +30270,10 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
                 CharSequence pinnedText = null;
+                if (ayuPinnedFiltered) {
+                    // AyuGram
+                    pinnedText = LocaleController.getString(R.string.AyuFilteredMessagePreview);
+                } else {
                 pinnedMessageObject.updateTranslation(false);
                 if (pinnedMessageObject.type == MessageObject.TYPE_MUSIC) {
                     pinnedText = String.format("%s - %s", pinnedMessageObject.getMusicAuthor(), pinnedMessageObject.getMusicTitle());
@@ -30185,6 +30319,7 @@ public class ChatActivity extends BaseFragment implements
                     if (pinnedMessageObject != null && pinnedMessageObject.messageOwner != null) {
                         pinnedText = pinnedMessageObject.replaceAnimatedEmoji(pinnedText, messageTextView.getPaint().getFontMetricsInt());
                     }
+                }
                 }
                 if (pinnedText != null) {
                     if (pinnedText instanceof Spannable) {
@@ -30674,7 +30809,7 @@ public class ChatActivity extends BaseFragment implements
 
         boolean showRestartTopic = !isInPreviewMode() && forumTopic != null && forumTopic.closed && !forumTopic.hidden && ChatObject.canManageTopic(currentAccount, currentChat, forumTopic);
         boolean showTranslate = (
-            getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation ?
+            getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation || AyuTranslateBridge.isCustomProviderActive() ?
                 getMessagesController().getTranslateController().isDialogTranslatable(getDialogId()) && !getMessagesController().getTranslateController().isTranslateDialogHidden(getDialogId()) :
                 !getMessagesController().premiumFeaturesBlocked() && preferences.getInt("dialog_show_translate_count" + did, 5) <= 0
         ) || DEBUG_TOP_PANELS;
@@ -33582,8 +33717,16 @@ public class ChatActivity extends BaseFragment implements
                                 }
 
                                 String toLangValue = fromLang != null && fromLang.equals(toLang) ? toLangDefault : toLang;
-                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
+                                // AyuGram: only pass messageOwner.entities when finalMessageText matches messageOwner.message
+                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null
+                                        && TextUtils.equals(finalMessageText, selectedObject.messageOwner.message)
+                                        ? selectedObject.messageOwner.entities : null;
                                 TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang, toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                // AyuGram
+                                List<String> ayuCtx = collectAyuLlmContextMessages(selectedObject);
+                                if (ayuCtx != null && !ayuCtx.isEmpty()) {
+                                    alert.setAyuContextMessages(ayuCtx);
+                                }
                                 alert.setDimBehind(false);
                                 closeMenu(false);
                                 
@@ -33640,8 +33783,16 @@ public class ChatActivity extends BaseFragment implements
                                     return;
                                 }
                                 String toLangValue = fromLang[0] != null && fromLang[0].equals(toLang) ? toLangDefault : toLang;
-                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
+                                // AyuGram: only pass messageOwner.entities when finalMessageText matches messageOwner.message
+                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null
+                                        && TextUtils.equals(finalMessageText, selectedObject.messageOwner.message)
+                                        ? selectedObject.messageOwner.entities : null;
                                 TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang[0], toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                // AyuGram
+                                List<String> ayuCtx = collectAyuLlmContextMessages(selectedObject);
+                                if (ayuCtx != null && !ayuCtx.isEmpty()) {
+                                    alert.setAyuContextMessages(ayuCtx);
+                                }
                                 alert.setDimBehind(false);
                                 closeMenu(false);
 
@@ -33676,6 +33827,11 @@ public class ChatActivity extends BaseFragment implements
                                 }
 
                                 TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, "und", toLang, finalMessageText, null, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                // AyuGram
+                                List<String> ayuCtx = collectAyuLlmContextMessages(selectedObject);
+                                if (ayuCtx != null && !ayuCtx.isEmpty()) {
+                                    alert.setAyuContextMessages(ayuCtx);
+                                }
                                 alert.setDimBehind(false);
                                 closeMenu(false);
 
@@ -36001,6 +36157,36 @@ public class ChatActivity extends BaseFragment implements
                         selectedObject.getRealId(),
                         getResourceProvider()
                     ).show();
+                }
+                break;
+            }
+            case OPTION_AYU_ADD_FILTER: {
+                // AyuGram
+                if (selectedObject != null && getParentActivity() != null) {
+                    String prefill = null;
+                    if (selectedObject.messageOwner != null && !TextUtils.isEmpty(selectedObject.messageOwner.message)) {
+                        prefill = selectedObject.messageOwner.message;
+                    } else {
+                        CharSequence cap = getMessageCaption(selectedObject, selectedObjectGroup);
+                        if (!TextUtils.isEmpty(cap)) {
+                            prefill = cap.toString();
+                        }
+                    }
+                    AyuFilterEditorDialog.showAddOrEditDialog(this, currentAccount, null, dialog_id, prefill, null);
+                }
+                break;
+            }
+            case OPTION_AYU_SHADOW_BAN: {
+                // AyuGram
+                if (selectedObject != null) {
+                    long senderId = getAyuMessageSenderPeerId(selectedObject);
+                    if (senderId != 0L && senderId != getUserConfig().getClientUserId()) {
+                        boolean shadowBanned = AyuFilterController.getInstance(currentAccount).toggleShadowBan(senderId);
+                        BulletinFactory.of(this).createSimpleBulletin(
+                            shadowBanned ? R.raw.ic_ban : R.raw.ic_unban,
+                            LocaleController.getString(shadowBanned ? R.string.AyuShadowBanAdded : R.string.AyuShadowBanRemoved)
+                        ).show();
+                    }
                 }
                 break;
             }
@@ -38604,6 +38790,10 @@ public class ChatActivity extends BaseFragment implements
         public boolean filteredEndReached;
         public ArrayList<MessageObject> filteredMessages = new ArrayList<>();
 
+        // AyuGram
+        private static final int VIEW_TYPE_AYU_FILTERED = 11;
+        private static final int VIEW_TYPE_AYU_HIDDEN = 12;
+
         public ChatActivityAdapter(Context context) {
             mContext = context;
             isBot = currentUser != null && currentUser.bot;
@@ -39193,6 +39383,17 @@ public class ChatActivity extends BaseFragment implements
                 ChatMessageUnsupportedCell cell = new ChatMessageUnsupportedCell(mContext, themeDelegate);
                 cell.setDelegate(getChatMessageCellDelegate());
                 view = cell;
+            } else if (viewType == VIEW_TYPE_AYU_FILTERED) {
+                // AyuGram
+                view = new AyuFilteredMessageCell(mContext, themeDelegate);
+            } else if (viewType == VIEW_TYPE_AYU_HIDDEN) {
+                // AyuGram
+                view = new View(mContext) {
+                    @Override
+                    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), 0);
+                    }
+                };
             }
             view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
             return new RecyclerListView.Holder(view);
@@ -39798,6 +39999,18 @@ public class ChatActivity extends BaseFragment implements
                     if (createUnreadMessageAfterId != 0) {
                         createUnreadMessageAfterId = 0;
                     }
+                } else if (view instanceof AyuFilteredMessageCell) {
+                    // AyuGram
+                    AyuFilteredMessageCell filteredCell = (AyuFilteredMessageCell) view;
+                    MessageObject.GroupedMessages group = message.hasValidGroupId() ? groupedMessagesMap.get(message.getGroupId()) : null;
+                    int groupCount = (group != null && group.messages != null && group.messages.size() > 1) ? group.messages.size() : 1;
+                    filteredCell.setMessageObject(message, groupCount);
+                    filteredCell.setOnRevealListener(() -> {
+                        if (actionBar != null && actionBar.isActionModeShowed() || isReport()) {
+                            return;
+                        }
+                        revealAyuFilteredMessage(message);
+                    });
                 }
             }
         }
@@ -39821,7 +40034,19 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     messages = ChatActivity.this.messages;
                 }
-                return messages.get(position - messagesStartRow).contentType;
+                MessageObject msg = messages.get(position - messagesStartRow);
+                // AyuGram
+                if (isAyuMessageFiltered(msg)) {
+                    MessageObject.GroupedMessages group = msg.hasValidGroupId() ? groupedMessagesMap.get(msg.getGroupId()) : null;
+                    if (group != null && group.messages != null && group.messages.size() > 1) {
+                        MessageObject anchor = getAyuVisibleGroupAnchor(group, messages);
+                        if (anchor != null && anchor.getId() != msg.getId()) {
+                            return VIEW_TYPE_AYU_HIDDEN;
+                        }
+                    }
+                    return VIEW_TYPE_AYU_FILTERED;
+                }
+                return msg.contentType;
             } else if (position == botInfoRow) {
                 return 3;
             } else if (position == userInfoRow) {
@@ -39836,7 +40061,7 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public void onViewAttachedToWindow(RecyclerView.ViewHolder holder) {
-            if (holder.itemView instanceof ChatMessageCell || holder.itemView instanceof ChatActionCell) {
+            if (holder.itemView instanceof ChatMessageCell || holder.itemView instanceof ChatActionCell || holder.itemView instanceof AyuFilteredMessageCell) {
                 invalidateMessagesVisiblePart();
             }
             if (holder.itemView instanceof ChatMessageCell) {
@@ -39947,7 +40172,7 @@ public class ChatActivity extends BaseFragment implements
 
                 MessageObject message = messages.get(position - messagesStartRow);
                 View view = holder.itemView;
-                if (message != null && message.messageOwner != null && message.messageOwner.media_unread && message.messageOwner.mentioned) {
+                if (view instanceof ChatMessageCell && message != null && message.messageOwner != null && message.messageOwner.media_unread && message.messageOwner.mentioned) {
                     if (!inPreviewMode && chatMode == 0) {
                         if (!message.isVoice() && !message.isRoundVideo()) {
                             newMentionsCount--;
@@ -47901,6 +48126,275 @@ public class ChatActivity extends BaseFragment implements
             options.add(OPTION_AYU_EDIT_HISTORY);
             icons.add(R.drawable.menu_edited_stamp);
         }
+        if (AyuConfig.getSettings().getShowAddFilterInContextMenu() != 0
+                && selectedObject != null && selectedObject.contentType == 0
+                && !selectedObject.isSponsored() && !selectedObject.isDateObject) {
+            items.add(getString(R.string.AyuAddFilter));
+            options.add(OPTION_AYU_ADD_FILTER);
+            icons.add(R.drawable.menu_tag_filter);
+        }
+        if (selectedObject != null && !selectedObject.isOutOwner()
+                && !selectedObject.isDateObject && !selectedObject.isSponsored()) {
+            long senderId = getAyuMessageSenderPeerId(selectedObject);
+            if (senderId != 0L && senderId != getUserConfig().getClientUserId()) {
+                boolean isShadowBanned = AyuFilterController.getInstance(currentAccount).isShadowBanned(senderId);
+                items.add(getString(isShadowBanned ? R.string.AyuRemoveShadowBan : R.string.AyuShadowBan));
+                options.add(OPTION_AYU_SHADOW_BAN);
+                icons.add(R.drawable.msg_block);
+            }
+        }
+    }
+
+    // AyuGram: Strategy B filter helpers, LLM context collector, and preview URL rewriter
+    private void clearAyuFilterEvalCache() {
+        ayuFilterEvalCache.clear();
+        ayuFilterEvalGroupSizes.clear();
+        ayuFilterEvalRevision = -1;
+    }
+
+    private void invalidateAyuFilterCacheForMessage(@Nullable MessageObject msg) {
+        if (msg == null) {
+            return;
+        }
+        ayuFilterEvalCache.delete(msg.getId());
+        ayuFilterEvalGroupSizes.delete(msg.getId());
+        if (msg.hasValidGroupId()) {
+            MessageObject.GroupedMessages group = groupedMessagesMap.get(msg.getGroupId());
+            if (group != null && group.messages != null) {
+                for (int i = 0, n = group.messages.size(); i < n; i++) {
+                    MessageObject sibling = group.messages.get(i);
+                    if (sibling != null) {
+                        ayuFilterEvalCache.delete(sibling.getId());
+                        ayuFilterEvalGroupSizes.delete(sibling.getId());
+                    }
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private MessageObject getAyuPrimaryGroupMessage(@Nullable MessageObject.GroupedMessages group) {
+        if (group == null || group.messages == null || group.messages.isEmpty()) {
+            return null;
+        }
+        MessageObject primary = group.findPrimaryMessageObject();
+        return primary != null ? primary : group.messages.get(0);
+    }
+
+    private boolean isAyuMessageInActiveList(
+            @Nullable MessageObject candidate,
+            @NonNull ArrayList<MessageObject> activeMessages
+    ) {
+        if (candidate == null) {
+            return false;
+        }
+        if (activeMessages == ChatActivity.this.messages) {
+            int dictIdx = (mergeDialogId != 0 && candidate.getDialogId() == mergeDialogId) ? 1 : 0;
+            return messagesDict[dictIdx].get(candidate.getId()) == candidate;
+        }
+        return activeMessages.contains(candidate);
+    }
+
+    @Nullable
+    private MessageObject getAyuVisibleGroupAnchor(
+            @Nullable MessageObject.GroupedMessages group,
+            @NonNull ArrayList<MessageObject> activeMessages
+    ) {
+        if (group == null || group.messages == null || group.messages.isEmpty()) {
+            return null;
+        }
+        MessageObject primary = getAyuPrimaryGroupMessage(group);
+        if (primary != null && isAyuMessageInActiveList(primary, activeMessages)) {
+            return primary;
+        }
+        for (int i = 0, n = group.messages.size(); i < n; i++) {
+            MessageObject sibling = group.messages.get(i);
+            if (sibling != null && isAyuMessageInActiveList(sibling, activeMessages)) {
+                return sibling;
+            }
+        }
+        return primary;
+    }
+
+    @Nullable
+    private MessageObject resolveAyuReplyMessage(@Nullable MessageObject sibling) {
+        if (sibling == null) {
+            return null;
+        }
+        if (sibling.replyMessageObject != null) {
+            return sibling.replyMessageObject;
+        }
+        if (sibling.messageOwner != null && sibling.messageOwner.reply_to != null && sibling.messageOwner.reply_to.reply_to_msg_id != 0) {
+            int replyId = sibling.messageOwner.reply_to.reply_to_msg_id;
+            int dictIdx = (mergeDialogId != 0 && sibling.getDialogId() == mergeDialogId) ? 1 : 0;
+            MessageObject resolved = messagesDict[dictIdx].get(replyId);
+            if (resolved == null) {
+                resolved = repliesMessagesDict.get(replyId);
+            }
+            return resolved;
+        }
+        return null;
+    }
+
+    private boolean isAyuMessageFiltered(@Nullable MessageObject msg) {
+        if (msg == null || msg.contentType != 0 || msg.isDateObject || msg.isSponsored()) {
+            return false;
+        }
+        int msgId = msg.getId();
+        if (ayuRevealedIds.get(msgId, false)) {
+            return false;
+        }
+        AyuFilterController filterController = AyuFilterController.getInstance(currentAccount);
+        int rev = filterController.getRevision();
+        if (ayuFilterEvalRevision != rev) {
+            ayuFilterEvalCache.clear();
+            ayuFilterEvalGroupSizes.clear();
+            ayuFilterEvalRevision = rev;
+        }
+        MessageObject.GroupedMessages group = msg.hasValidGroupId() ? groupedMessagesMap.get(msg.getGroupId()) : null;
+        int groupSize = (group != null && group.messages != null) ? group.messages.size() : 0;
+        int cachedIdx = ayuFilterEvalCache.indexOfKey(msgId);
+        if (cachedIdx >= 0 && ayuFilterEvalGroupSizes.get(msgId, -1) == groupSize) {
+            return ayuFilterEvalCache.valueAt(cachedIdx);
+        }
+        boolean filtered = filterController.isMessageFiltered(msg, group, this::resolveAyuReplyMessage);
+        if (group != null && group.messages != null && !group.messages.isEmpty()) {
+            for (int i = 0, n = group.messages.size(); i < n; i++) {
+                MessageObject sibling = group.messages.get(i);
+                if (sibling != null) {
+                    int sid = sibling.getId();
+                    ayuFilterEvalCache.put(sid, filtered);
+                    ayuFilterEvalGroupSizes.put(sid, groupSize);
+                }
+            }
+        } else {
+            ayuFilterEvalCache.put(msgId, filtered);
+            ayuFilterEvalGroupSizes.put(msgId, groupSize);
+        }
+        return filtered;
+    }
+
+    private void revealAyuFilteredMessage(@Nullable MessageObject message) {
+        if (message == null) {
+            return;
+        }
+        ayuRevealedIds.put(message.getId(), true);
+        ayuFilterEvalCache.delete(message.getId());
+        ayuFilterEvalGroupSizes.delete(message.getId());
+        if (message.hasValidGroupId()) {
+            MessageObject.GroupedMessages group = groupedMessagesMap.get(message.getGroupId());
+            if (group != null && group.messages != null) {
+                for (int i = 0, n = group.messages.size(); i < n; i++) {
+                    MessageObject sibling = group.messages.get(i);
+                    if (sibling != null) {
+                        ayuRevealedIds.put(sibling.getId(), true);
+                        ayuFilterEvalCache.delete(sibling.getId());
+                        ayuFilterEvalGroupSizes.delete(sibling.getId());
+                    }
+                }
+            }
+        }
+        if (chatAdapter != null) {
+            chatAdapter.notifyDataSetChanged(false);
+        }
+        updatePinnedMessageView(true);
+    }
+
+    private long getAyuMessageSenderPeerId(@Nullable MessageObject msg) {
+        if (msg == null || msg.messageOwner == null) {
+            return 0L;
+        }
+        long fromId = MessageObject.getFromChatId(msg.messageOwner);
+        if (fromId == 0L && !msg.isOutOwner() && msg.messageOwner.peer_id != null) {
+            fromId = MessageObject.getPeerId(msg.messageOwner.peer_id);
+        }
+        return fromId;
+    }
+
+    @Nullable
+    private List<String> collectAyuLlmContextMessages(@Nullable MessageObject target) {
+        if (target == null || !AyuConfig.getSettings().getLlmUseContext()
+                || !"llm".equalsIgnoreCase(AyuConfig.getSettings().getTranslationProvider())) {
+            return null;
+        }
+        ArrayList<MessageObject> list = chatAdapter != null ? chatAdapter.getMessages() : messages;
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
+        int targetIdx = -1;
+        int targetId = target.getId();
+        for (int i = 0, n = list.size(); i < n; i++) {
+            MessageObject m = list.get(i);
+            if (m == target || (m != null && m.getId() == targetId)) {
+                targetIdx = i;
+                break;
+            }
+        }
+        if (targetIdx < 0) {
+            return null;
+        }
+        long targetTopicId = target.getTopicId();
+        ArrayList<String> collected = new ArrayList<>(5);
+        int step = reversed ? -1 : 1;
+        int scanned = 0;
+        for (int i = targetIdx + step; i >= 0 && i < list.size() && scanned < 200 && collected.size() < 5; i += step) {
+            scanned++;
+            MessageObject candidate = list.get(i);
+            if (candidate == null || candidate.contentType != 0 || candidate.isDateObject
+                    || candidate.isSponsored() || candidate.messageOwner == null
+                    || candidate.messageOwner instanceof TLRPC.TL_messageService) {
+                continue;
+            }
+            if (targetTopicId != 0 && candidate.getTopicId() != targetTopicId) {
+                continue;
+            }
+            if (isAyuMessageFiltered(candidate)) {
+                continue;
+            }
+            String text = candidate.messageOwner.message;
+            if (TextUtils.isEmpty(text) && !TextUtils.isEmpty(candidate.caption)) {
+                text = candidate.caption.toString();
+            }
+            if (!TextUtils.isEmpty(text)) {
+                String trimmed = text.trim();
+                if (!trimmed.isEmpty()) {
+                    collected.add(trimmed);
+                }
+            }
+        }
+        if (collected.isEmpty()) {
+            return null;
+        }
+        Collections.reverse(collected);
+        return collected;
+    }
+
+    private static String rewriteAyuPreviewUrlsInText(String text) {
+        if (TextUtils.isEmpty(text) || !AyuConfig.getSettings().getImproveLinkPreviews()) {
+            return text;
+        }
+        Matcher m = AndroidUtilities.WEB_URL.matcher(text);
+        StringBuffer sb = null;
+        while (m.find()) {
+            String found = m.group();
+            String candidate = found;
+            if (!candidate.regionMatches(true, 0, "http://", 0, 7)
+                    && !candidate.regionMatches(true, 0, "https://", 0, 8)) {
+                candidate = "https://" + candidate;
+            }
+            String rewritten = AyuTranslateBridge.rewriteUrlForPreviewIfEnabled(candidate);
+            if (rewritten != null && !rewritten.equals(candidate)) {
+                if (sb == null) {
+                    sb = new StringBuffer(text.length() + 16);
+                }
+                m.appendReplacement(sb, Matcher.quoteReplacement(rewritten));
+            }
+        }
+        if (sb == null) {
+            return text;
+        }
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     private boolean showWelcomeMessageRevertOption(MessageObject messageObject) {
