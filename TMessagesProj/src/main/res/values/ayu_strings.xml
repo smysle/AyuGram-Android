@@ -268,4 +268,43 @@
     <string name="AyuResetAllSettingsConfirmBody">All AyuGram preferences will be restored to default values. Your API keys in Android Keystore and saved message history will not be deleted.</string>
     <string name="AyuSettingsResetDone">All settings reset to defaults</string>
     <string name="AyuBackupSecurityFooter">For your security, the 10 sensitive API key and secret fields (such as LLM API keys, DeepL keys, and passcode hashes) are never exported or imported and remain safely isolated in Android Keystore.</string>
+
+    <!-- Appearance & General (M3) -->
+    <string name="AyuAppearanceSettings">Appearance &amp; General</string>
+    <string name="AyuAppearanceSummary">App icon · QoL · Privacy</string>
+    <string name="AyuAppearanceSummaryStreamerOn">Streamer Mode ON</string>
+    <string name="AyuStreamerModeHeader">Streamer Mode</string>
+    <string name="AyuStreamerMode">Streamer Mode</string>
+    <string name="AyuShowStreamerToggleInMenu">Show Streamer Toggle in Menu</string>
+    <string name="AyuStreamerModeInfo">Hides screen content from screenshots and screen recording (FLAG_SECURE), masks phone numbers, and hides notification previews.</string>
+    <string name="AyuStreamerPhoneHidden">Hidden</string>
+    <string name="AyuAppIconHeader">App Icon</string>
+    <string name="AyuAppIcon">App Icon</string>
+    <string name="AyuAppIconDefault">Default</string>
+    <string name="AyuAppIconVintage">Vintage</string>
+    <string name="AyuAppIconAqua">Aqua</string>
+    <string name="AyuAppIconPremium">Premium</string>
+    <string name="AyuAppIconTurbo">Turbo</string>
+    <string name="AyuAppIconNox">Nox</string>
+    <string name="AyuAppIconChanged">App icon updated</string>
+    <string name="AyuAppIconInfo">Changes the launcher icon immediately. Your launcher may briefly refresh shortcuts.</string>
+    <string name="AyuChatAndFeedHeader">Chat &amp; Feed</string>
+    <string name="AyuDisableAds">Disable Sponsored Ads</string>
+    <string name="AyuDisableStories">Disable Stories</string>
+    <string name="AyuPeerId">ID</string>
+    <string name="AyuPeerIdCopied">ID copied to clipboard</string>
+    <string name="AyuPeerIdDisplay">Peer ID Display</string>
+    <string name="AyuPeerIdHidden">Hidden</string>
+    <string name="AyuPeerIdTelegramApi">Telegram API</string>
+    <string name="AyuPeerIdBotApi">Bot API</string>
+    <string name="AyuShowMessageSeconds">Show Seconds in Timestamps</string>
+    <string name="AyuShowForwardedOriginalDate">Show Forwarded Original Date</string>
+    <string name="AyuDisableGreetingSticker">Disable Greeting Sticker</string>
+    <string name="AyuFilterZalgo">Filter Zalgo Text</string>
+    <string name="AyuChatAndFeedInfo">Bot API IDs include the -100 prefix for channels and supergroups. Filtering Zalgo strips excessive combining marks and directional spoofing characters without modifying original message text.</string>
+    <string name="AyuNotificationsAndDownloadsHeader">Notifications &amp; Downloads</string>
+    <string name="AyuHideNotificationCounters">Hide Folder &amp; Tab Counters</string>
+    <string name="AyuHideNotificationBadge">Hide Launcher Badge</string>
+    <string name="AyuBlockDangerousAutoDownload">Block Dangerous Auto-Downloads</string>
+    <string name="AyuNotificationsAndDownloadsInfo">When enabled, potentially dangerous files such as .apk, .exe, scripts, and spoofed filenames are never auto-downloaded, while manual taps still work.</string>
 </resources>

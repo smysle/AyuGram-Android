@@ -23,6 +23,7 @@ import one.ayugram.core.AyuRegexFilter;
 import one.ayugram.core.AyuSettingsModel;
 import one.ayugram.filters.AyuFilterController;
 import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.polish.AyuStreamerController;
 
 public class AyuSettingsActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -33,12 +34,15 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
     private static final int ID_URL_HYGIENE = 5;
     private static final int ID_BACKUP = 6;
     private static final int ID_SHOW_GHOST_IN_MENU = 7;
+    private static final int ID_APPEARANCE = 8;
 
     @Override
     public boolean onFragmentCreate() {
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuGhostModeChanged);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuFiltersUpdated);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuTranslationSettingsChanged);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuStreamerModeChanged);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuAppearanceSettingsChanged);
         AyuFilterController.getInstance(currentAccount).ensureLoaded();
         return super.onFragmentCreate();
     }
@@ -49,6 +53,8 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuGhostModeChanged);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuFiltersUpdated);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuTranslationSettingsChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuStreamerModeChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuAppearanceSettingsChanged);
     }
 
     @Override
@@ -63,7 +69,9 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.ayuGhostModeChanged
                 || id == NotificationCenter.ayuFiltersUpdated
-                || id == NotificationCenter.ayuTranslationSettingsChanged) {
+                || id == NotificationCenter.ayuTranslationSettingsChanged
+                || id == NotificationCenter.ayuStreamerModeChanged
+                || id == NotificationCenter.ayuAppearanceSettingsChanged) {
             if (listView != null && listView.adapter != null) {
                 listView.adapter.update(true);
             }
@@ -132,6 +140,9 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
 
         final String translatorSubtitle = AyuTranslatorSettingsActivity.formatProviderName(settings.getTranslationProvider());
         final String urlHygieneSubtitle = formatUrlHygieneSubtitle(settings);
+        final String appearanceSubtitle = AyuStreamerController.isStreamerModeActive()
+                ? getString(R.string.AyuAppearanceSummaryStreamerOn)
+                : getString(R.string.AyuAppearanceSummary);
 
         items.add(SettingsActivity.SettingCell.Factory.of(
                 ID_GHOST_MODE,
@@ -172,6 +183,14 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
                 R.drawable.msg_link2,
                 getString(R.string.AyuUrlHygiene),
                 urlHygieneSubtitle
+        ));
+        items.add(SettingsActivity.SettingCell.Factory.of(
+                ID_APPEARANCE,
+                IconBackgroundColors.BLUE_DEEP.top,
+                IconBackgroundColors.BLUE_DEEP.bottom,
+                R.drawable.msg_theme,
+                getString(R.string.AyuAppearanceSettings),
+                appearanceSubtitle
         ));
         items.add(UItem.asShadow(null));
 
@@ -229,6 +248,9 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
                 break;
             case ID_URL_HYGIENE:
                 presentFragment(new AyuUrlHygieneSettingsActivity());
+                break;
+            case ID_APPEARANCE:
+                presentFragment(new AyuAppearanceSettingsActivity());
                 break;
             case ID_BACKUP:
                 presentFragment(new AyuBackupSettingsActivity());

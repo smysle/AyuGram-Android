@@ -18,7 +18,9 @@ import androidx.annotation.Nullable;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.BulletinFactory;
@@ -40,6 +42,7 @@ import one.ayugram.core.AyuBackupImportResult;
 import one.ayugram.core.AyuFilterImportResult;
 import one.ayugram.filters.AyuFilterController;
 import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.polish.AyuAppIconBridge;
 import one.ayugram.translator.AyuTranslateBridge;
 
 public class AyuBackupSettingsActivity extends UniversalFragment {
@@ -424,8 +427,19 @@ public class AyuBackupSettingsActivity extends UniversalFragment {
         AyuGhostController.getInstance(currentAccount).reconcileOfflineSchedule();
         AyuFilterController.getInstance(currentAccount).reload();
         AyuTranslateBridge.clearCache();
+        AyuAppIconBridge.reconcileLauncherIconOnStartup();
+        NotificationsController.getInstance(currentAccount).updateBadge();
+        NotificationsController.getInstance(currentAccount).showNotifications();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (a != currentAccount && UserConfig.getInstance(a).isClientActivated()) {
+                NotificationsController.getInstance(a).updateBadge();
+                NotificationsController.getInstance(a).showNotifications();
+            }
+        }
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuGhostModeChanged, currentAccount);
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuTranslationSettingsChanged);
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuStreamerModeChanged);
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuAppearanceSettingsChanged);
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, 0L);
         if (listView != null && listView.adapter != null) {
             listView.adapter.update(true);

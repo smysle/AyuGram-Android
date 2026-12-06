@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="AyuAppName">AyuGram</string>
+    <string name="AyuPreferences">Настройки AyuGram</string>
+    <string name="AyuGhostMode">Режим призрака</string>
+    <string name="AyuSpySettings">История сообщений и антиудаление</string>
+    <string name="AyuFilterSettings">Фильтры сообщений</string>
+    <string name="AyuUrlHygiene">Очистка ссылок</string>
+    <string name="AyuBackupSettings">Резервное копирование</string>
+
+    <!-- Story Ghost Prompt -->
+    <string name="AyuStoryGhostPromptTitle">Включить режим призрака?</string>
+    <string name="AyuStoryGhostPromptBody">Режим призрака сейчас выключен. Включить его временно, чтобы автор не узнал о вашем просмотре этой истории?</string>
+    <string name="AyuStoryGhostPromptEnable">Включить режим призрака</string>
+    <string name="AyuStoryGhostPromptContinue">Продолжить без него</string>
+
+    <!-- Main Settings Hub -->
+    <string name="AyuGhostStatusOn">Включён</string>
+    <string name="AyuGhostStatusOff">Выключен</string>
+    <string name="AyuGhostStatusGlobal">Глобальный</string>
+    <string name="AyuGhostStatusPerAccount">Для аккаунта</string>
+    <string name="AyuSpySummaryActive">Сохраняются удаления и правки</string>
+    <string name="AyuSpySummaryDeletedOnly">Только удалённые сообщения</string>
+    <string name="AyuSpySummaryEditsOnly">Только история правок</string>
+    <string name="AyuSpySummaryOff">Выключено</string>
+    <string name="AyuQuickUiSection">Быстрые действия</string>
+    <string name="AyuShowGhostToggleInMenu">Показать переключатель призрака в меню</string>
+    <string name="AyuSettingsFooter">AyuGram Android · Core Spec v1</string>
+    <string name="AyuGhostModeEnabledToast">Режим призрака включён</string>
+    <string name="AyuGhostModeDisabledToast">Режим призрака выключен</string>
+
+    <!-- Ghost Mode Settings -->
+    <string name="AyuUseGlobalGhostMode">Глобальный режим призрака</string>
+    <string name="AyuUseGlobalGhostModeInfo">Если включено, настройки режима призрака общие для всех аккаунтов. Выключите, чтобы настраивать каждый аккаунт отдельно.</string>
+    <string name="AyuGhostFlagsHeader">Параметры режима призрака</string>
+    <string name="AyuSendReadMessages">Отправлять статус прочтения сообщений</string>
+    <string name="AyuSendReadStories">Отправлять статус просмотра историй</string>
+    <string name="AyuSendOnlinePackets">Отправлять статус «в сети»</string>
+    <string name="AyuSendUploadProgress">Отправлять статус набора и загрузки</string>
+    <string name="AyuSendOfflineAfterOnline">Отправлять «не в сети» после входа</string>
+    <string name="AyuGhostFlagsLockHint">Удерживайте любой параметр, чтобы закрепить или открепить его. Закреплённые параметры не меняются при переключении общего тумблера режима призрака.</string>
+    <string name="AyuGhostFlagLockedToast">Параметр закреплён — не зависит от общего переключателя</string>
+    <string name="AyuGhostFlagUnlockedToast">Параметр откреплён — управляется общим переключателем</string>
+    <string name="AyuGhostBehaviorHeader">Поведение</string>
+    <string name="AyuMarkReadAfterAction">Отмечать прочитанным после действия</string>
+    <string name="AyuUseScheduledMessages">Отправлять отложенными сообщениями</string>
+    <string name="AyuSendWithoutSound">Отправлять без звука</string>
+    <string name="AyuSendWithoutSoundNever">Никогда</string>
+    <string name="AyuSendWithoutSoundInGhost">В режиме призрака</string>
+    <string name="AyuSendWithoutSoundAlways">Всегда</string>
+    <string name="AyuSuggestGhostBeforeStory">Предлагать режим призрака перед просмотром истории</string>
+    <string name="AyuGhostBehaviorInfo">Если включена отправка отложенными сообщениями, сообщения в режиме призрака планируются с задержкой 12 секунд, чтобы не отображаться в сети.</string>
+
+    <!-- Spy / Message History Settings -->
+    <string name="AyuSpyHistoryHeader">История сообщений</string>
+    <string name="AyuSaveDeletedMessages">Сохранять удалённые сообщения</string>
+    <string name="AyuSaveEditHistory">Сохранять историю изменений</string>
+    <string name="AyuSaveForBots">Сохранять для ботов</string>
+    <string name="AyuSemiTransparentDeleted">Полупрозрачные удалённые сообщения</string>
+    <string name="AyuSpyHistoryInfo">Удалённые сообщения и версии правок сохраняются локально в изолированной базе данных. Самоуничтожающиеся и защищённые от копирования сообщения никогда не сохраняются.</string>
+    <string name="AyuSpyAppearanceHeader">Оформление</string>
+    <string name="AyuDeletedMark">Метка удалённого</string>
+    <string name="AyuEditedMark">Метка изменённого</string>
+    <string name="AyuMarkNone">Нет</string>
+    <string name="AyuMarkHint">Введите свою метку</string>
+    <string name="AyuMarkReset">Сбросить</string>
+    <string name="AyuSpyAppearanceInfo">Настройте метки, отображаемые рядом со временем у удалённых и отредактированных сообщений.</string>
+    <string name="AyuLocalStorageHeader">Локальное хранилище</string>
+    <string name="AyuStatsDeletedMessages">Удалённые сообщения</string>
+    <string name="AyuStatsEditRevisions">Версии изменений</string>
+    <string name="AyuStatsDatabaseSize">Размер базы данных</string>
+    <string name="AyuClearAllHistory">Очистить всю сохранённую историю</string>
+    <string name="AyuClearAllHistoryConfirmTitle">Очистить всю историю?</string>
+    <string name="AyuClearAllHistoryConfirmBody">Все сохранённые удалённые сообщения и версии изменений для этого аккаунта будут безвозвратно удалены.</string>
+    <string name="AyuHistoryCleared">Сохранённая история сообщений очищена</string>
+    <string name="AyuLocalStorageInfo">Сохранённая история хранится строго на этом устройстве и никогда не синхронизируется и не отправляется на сервер.</string>
+
+    <!-- Edit History & Deleted Messages Viewer -->
+    <string name="AyuEditHistory">История изменений</string>
+    <string name="AyuEditHistoryEmpty">Для этого сообщения нет сохранённых предыдущих версий.</string>
+    <string name="AyuEditHistoryCountOne">1 предыдущая версия</string>
+    <string name="AyuEditHistoryCount">Предыдущих версий: %1$d</string>
+    <string name="AyuEditHistoryRevision">Версия #%1$d</string>
+    <string name="AyuDeletedMessages">Удалённые сообщения</string>
+    <string name="AyuDeletedMessagesEmpty">В этом чате нет сохранённых удалённых сообщений.</string>
+    <string name="AyuDeletedMessagesNoResults">По вашему запросу удалённые сообщения не найдены.</string>
+    <string name="AyuDeletedAt">Удалено %1$s</string>
+    <string name="AyuClearDeletedMessages">Очистить удалённые сообщения</string>
+    <string name="AyuClearDeletedMessagesConfirmTitle">Очистить удалённые сообщения?</string>
+    <string name="AyuClearDeletedMessagesConfirmBody">Все сохранённые удалённые сообщения для этого чата будут удалены из локального хранилища.</string>
+    <string name="AyuDeletedMessagesCleared">Удалённые сообщения очищены</string>
+    <string name="AyuMediaMessagePlaceholder">[Медиасообщение]</string>
+    <string name="AyuMediaMessageWithType">[Медиа: %1$s]</string>
+    <string name="AyuTextCopied">Текст скопирован в буфер обмена</string>
+    <string name="AyuLoading">Загрузка…</string>
+
+    <!-- Chat Filter Hooks & Quick Actions -->
+    <string name="AyuFilteredMessagePill">Скрыто фильтром · Нажмите, чтобы показать</string>
+    <string name="AyuFilteredAlbumPill">Скрытый альбом (%1$d) · Нажмите, чтобы показать</string>
+    <string name="AyuFilteredMessagePreview">Скрытое сообщение</string>
+    <string name="AyuAddFilter">Добавить фильтр</string>
+    <string name="AyuShadowBan">Теневой бан</string>
+    <string name="AyuRemoveShadowBan">Снять теневой бан</string>
+    <string name="AyuShadowBanAdded">Добавлено в теневой бан</string>
+    <string name="AyuShadowBanRemoved">Убрано из теневого бана</string>
+
+    <!-- Main Settings Hub (M2) -->
+    <string name="AyuTranslatorSettings">Переводчик</string>
+    <string name="AyuFiltersSummaryOnOne">Вкл. · 1 правило</string>
+    <string name="AyuFiltersSummaryOn">Вкл. · правил: %1$d</string>
+    <string name="AyuFiltersSummaryOff">Выкл.</string>
+    <string name="AyuUrlHygieneSummaryOff">Выкл.</string>
+    <string name="AyuUrlHygieneSummaryStrip">Без трекеров</string>
+    <string name="AyuUrlHygieneSummaryPreviews">Улучшенные превью</string>
+    <string name="AyuUrlHygieneSummaryNoWarning">Без предупреждений</string>
+    <string name="AyuBackupSummary">Экспорт и импорт настроек и фильтров</string>
+
+    <!-- Filter Editor Dialog -->
+    <string name="AyuFilterAddTitle">Добавить Regex-фильтр</string>
+    <string name="AyuFilterEditTitle">Редактировать Regex-фильтр</string>
+    <string name="AyuFilterPatternHint">Шаблон регулярного выражения</string>
+    <string name="AyuFilterEnabled">Включён</string>
+    <string name="AyuFilterCaseInsensitive">Без учёта регистра</string>
+    <string name="AyuFilterReversed">Инвертировать (скрывать несовпадающие)</string>
+    <string name="AyuFilterOnlyThisChat">Применять только к этому чату</string>
+    <string name="AyuFilterInvalidRegex">Некорректное регулярное выражение</string>
+    <string name="AyuFilterEmptyPattern">Шаблон регулярного выражения не может быть пустым</string>
+    <string name="AyuFilterSaved">Фильтр сохранён</string>
+    <string name="AyuFilterDeleted">Фильтр удалён</string>
+    <string name="AyuFilterDeleteConfirmTitle">Удалить фильтр?</string>
+    <string name="AyuFilterDeleteConfirmBody">Этот Regex-фильтр будет удалён безвозвратно.</string>
+
+    <!-- Filters Settings -->
+    <string name="AyuFiltersGeneralHeader">Общие</string>
+    <string name="AyuEnableFilters">Включить фильтры</string>
+    <string name="AyuFiltersEnabledInChats">Применять Regex-фильтры в чатах</string>
+    <string name="AyuHideFromBlocked">Скрывать сообщения заблокированных</string>
+    <string name="AyuHideRepliesToBlocked">Скрывать ответы заблокированным</string>
+    <string name="AyuFiltersGeneralInfo">По умолчанию Regex-фильтры работают только в каналах. Включите «Применять Regex-фильтры в чатах», чтобы фильтровать сообщения в группах и личных чатах. Теневой бан и скрытие заблокированных действуют везде.</string>
+    <string name="AyuRegexRulesHeader">Правила Regex</string>
+    <string name="AyuAddRegexFilter">Добавить Regex-фильтр</string>
+    <string name="AyuRegexRulesEmpty">Regex-фильтры ещё не настроены.</string>
+    <string name="AyuRegexRulesHint">Нажмите на правило, чтобы изменить или удалить его. Нажмите на переключатель или удерживайте для быстрого включения или отключения.</string>
+    <string name="AyuFilterScopeGlobal">Глобальный</string>
+    <string name="AyuFilterScopeChat">Чат %1$d</string>
+    <string name="AyuFilterFlagCI">Регистр</string>
+    <string name="AyuFilterFlagRev">Инв.</string>
+    <string name="AyuFilterFlagDisabled">Выкл.</string>
+    <string name="AyuFilterEnabledToast">Фильтр включён</string>
+    <string name="AyuFilterDisabledToast">Фильтр выключен</string>
+    <string name="AyuShadowBanHeader">Теневой бан</string>
+    <string name="AyuShadowBanHeaderCount">Теневой бан (%1$d)</string>
+    <string name="AyuShadowBanEmpty">Нет пользователей или каналов в теневом бане.</string>
+    <string name="AyuShadowBanPeerId">ID: %1$d</string>
+    <string name="AyuShadowBanInfo">Отправители в теневом бане скрываются локально без их блокировки в Telegram. Вы можете добавить отправителя в теневой бан через меню сообщения или профиль.</string>
+    <string name="AyuShadowBanRemoveConfirmTitle">Снять теневой бан?</string>
+    <string name="AyuShadowBanRemoveConfirmBody">Сообщения от %1$s снова станут видны.</string>
+    <string name="AyuFilterBackupHeader">Резервная копия фильтров v2</string>
+    <string name="AyuExportFiltersFile">Экспорт фильтров (.json)</string>
+    <string name="AyuImportFiltersFile">Импорт фильтров (.json)</string>
+    <string name="AyuCopyFiltersJson">Копировать JSON фильтров</string>
+    <string name="AyuPasteFiltersJson">Вставить и импортировать JSON фильтров</string>
+    <string name="AyuFiltersExported">Фильтры успешно экспортированы</string>
+    <string name="AyuFiltersCopied">JSON фильтров скопирован в буфер обмена</string>
+    <string name="AyuFiltersImported">Фильтры импортированы (правил: %1$d)</string>
+    <string name="AyuFiltersImportFailed">Ошибка импорта фильтров: %1$s</string>
+
+    <!-- Translator Settings -->
+    <string name="AyuTranslatorGeneralHeader">Общие</string>
+    <string name="AyuTranslationProvider">Провайдер перевода</string>
+    <string name="AyuProviderTelegram">Telegram</string>
+    <string name="AyuProviderGoogle">Google</string>
+    <string name="AyuProviderYandex">Яндекс</string>
+    <string name="AyuProviderDeepL">DeepL</string>
+    <string name="AyuProviderLlm">LLM</string>
+    <string name="AyuKeepOriginalAfterTranslation">Сохранять оригинал текста</string>
+    <string name="AyuTranslatorGeneralInfo">Выбор стороннего провайдера открывает перевод без Telegram Premium. При включении опции «Сохранять оригинал текста» исходный текст отображается над переводом.</string>
+    <string name="AyuDeepLHeader">DeepL</string>
+    <string name="AyuDeepLMode">Режим DeepL</string>
+    <string name="AyuDeepLModeFree">Бесплатный (Free)</string>
+    <string name="AyuDeepLModePro">Платный (Pro)</string>
+    <string name="AyuDeepLModeDeepLX">DeepLX</string>
+    <string name="AyuDeepLFormality">Стиль речи</string>
+    <string name="AyuDeepLFormalityDefault">По умолчанию</string>
+    <string name="AyuDeepLFormalityMore">Более формальный</string>
+    <string name="AyuDeepLFormalityLess">Менее формальный</string>
+    <string name="AyuDeepLxCustomApi">Пользовательский URL DeepLX</string>
+    <string name="AyuDeepLxCustomApiHint">https://your-deeplx-host/translate</string>
+    <string name="AyuDeepLApiKey">API-ключ DeepL</string>
+    <string name="AyuDeepLApiKeyHint">Введите API-ключ DeepL</string>
+    <string name="AyuDeepLInfo">API-ключи DeepL шифруются в Android Keystore и никогда не включаются в резервные копии настроек.</string>
+    <string name="AyuLlmHeader">LLM</string>
+    <string name="AyuLlmApiFormat">Формат API</string>
+    <string name="AyuLlmFormatOpenAiChat">OpenAI Chat</string>
+    <string name="AyuLlmFormatOpenAiResponses">OpenAI Responses</string>
+    <string name="AyuLlmFormatAnthropic">Anthropic</string>
+    <string name="AyuLlmFormatCustom">Пользовательский</string>
+    <string name="AyuLlmApiUrl">Базовый URL API</string>
+    <string name="AyuLlmApiUrlHint">https://api.openai.com/v1</string>
+    <string name="AyuLlmModel">Модель</string>
+    <string name="AyuLlmModelHint">gpt-4.1-mini</string>
+    <string name="AyuLlmFetchModels">Загрузить список моделей</string>
+    <string name="AyuLlmFetchingModels">Загрузка моделей…</string>
+    <string name="AyuLlmSelectModelTitle">Выберите модель</string>
+    <string name="AyuLlmNoModelsFound">Сервер не вернул доступные модели</string>
+    <string name="AyuLlmFetchModelsFailed">Не удалось загрузить модели: %1$s</string>
+    <string name="AyuLlmApiKeys">API-ключи LLM</string>
+    <string name="AyuLlmApiKeysHint">По одному ключу на строку или через запятую</string>
+    <string name="AyuLlmSystemPrompt">Системный промпт</string>
+    <string name="AyuLlmSystemPromptHint">Необязательные инструкции для перевода</string>
+    <string name="AyuLlmTemperature">Температура</string>
+    <string name="AyuLlmTemperatureHint">0.0 – 2.0</string>
+    <string name="AyuLlmTemperatureInvalid">Введите число от 0.0 до 2.0</string>
+    <string name="AyuLlmUseContext">Использовать контекст чата</string>
+    <string name="AyuLlmInfo">Несколько API-ключей LLM чередуются по кругу. Ключи шифруются в Android Keystore и никогда не экспортируются.</string>
+    <string name="AyuTranslatorTestHeader">Проверка подключения</string>
+    <string name="AyuTestTranslation">Проверить перевод</string>
+    <string name="AyuTestingTranslation">Проверка перевода…</string>
+    <string name="AyuTestTranslationSuccessTitle">Перевод выполнен</string>
+    <string name="AyuTestTranslationResult">Ввод: \"Hello\"\nРезультат: %1$s</string>
+    <string name="AyuTestTranslationFailedTitle">Ошибка перевода</string>
+    <string name="AyuSecretNotSet">Не задан</string>
+    <string name="AyuSecretConfiguredMasked">Настроен (••••%1$s)</string>
+    <string name="AyuSecretConfigured">Настроен</string>
+    <string name="AyuSecretKeysCountOne">Настроен 1 ключ</string>
+    <string name="AyuSecretKeysCount">Настроено ключей: %1$d</string>
+    <string name="AyuValueDefault">По умолчанию</string>
+    <string name="AyuValueCustom">Своё значение</string>
+    <string name="AyuValueNotSet">Не задано</string>
+
+    <!-- URL Hygiene Settings -->
+    <string name="AyuLinkProtectionHeader">Защита ссылок</string>
+    <string name="AyuStripUrlTrackingParams">Удалять параметры отслеживания</string>
+    <string name="AyuImproveLinkPreviews">Улучшать предпросмотр ссылок</string>
+    <string name="AyuDisableOpenLinkWarning">Отключить предупреждение при открытии ссылок</string>
+    <string name="AyuLinkProtectionInfo">Ссылки OAuth, входа и криптографически подписанные адреса автоматически пропускаются при очистке трекеров. Небезопасные внешние схемы всегда блокируются, даже если предупреждения отключены.</string>
+    <string name="AyuLinkPreviewRulesHeader">Правила предпросмотра ссылок</string>
+    <string name="AyuLinkPreviewRulesEmpty">Правила предпросмотра ссылок не настроены.</string>
+    <string name="AyuLinkPreviewRuleHost">Замена домена</string>
+    <string name="AyuLinkPreviewRuleRegex">Правило Regex</string>
+    <string name="AyuEditRulesText">Редактировать правила как текст</string>
+    <string name="AyuEditRulesTextTitle">Правила предпросмотра ссылок</string>
+    <string name="AyuEditRulesTextHint">[#][regex:]шаблон=замена</string>
+    <string name="AyuRulesParseErrorLine">Ошибка синтаксиса правила в строке %1$d</string>
+    <string name="AyuRulesSaved">Правила предпросмотра ссылок сохранены</string>
+    <string name="AyuResetDefaultRules">Сбросить правила по умолчанию</string>
+    <string name="AyuResetDefaultRulesConfirmTitle">Сбросить правила предпросмотра?</string>
+    <string name="AyuResetDefaultRulesConfirmBody">Ваши пользовательские правила предпросмотра ссылок будут заменены встроенными значениями по умолчанию.</string>
+    <string name="AyuRulesResetDone">Правила предпросмотра по умолчанию восстановлены</string>
+    <string name="AyuLinkPreviewRulesInfo">Нажмите на любое правило, чтобы включить или выключить его. Правила изменяют только запрос предпросмотра и не затрагивают текст отправляемых сообщений.</string>
+
+    <!-- Settings Backup -->
+    <string name="AyuSettingsBackupHeader">Резервная копия настроек (v1)</string>
+    <string name="AyuExportSettingsFile">Экспорт настроек (.json)</string>
+    <string name="AyuImportSettingsFile">Импорт настроек (.json)</string>
+    <string name="AyuCopySettingsJson">Копировать JSON настроек</string>
+    <string name="AyuPasteSettingsJson">Вставить и импортировать JSON настроек</string>
+    <string name="AyuBackupFileExported">Резервная копия настроек экспортирована</string>
+    <string name="AyuBackupCopied">JSON резервной копии скопирован в буфер обмена</string>
+    <string name="AyuBackupImported">Настройки успешно импортированы</string>
+    <string name="AyuBackupImportFailed">Ошибка импорта: %1$s</string>
+    <string name="AyuBackupExportFailed">Ошибка экспорта: %1$s</string>
+    <string name="AyuBackupFileTooLarge">Файл превышает лимит 5 МиБ</string>
+    <string name="AyuClipboardEmpty">Буфер обмена пуст</string>
+    <string name="AyuBackupDangerHeader">Сброс</string>
+    <string name="AyuResetAllSettings">Сбросить все настройки по умолчанию</string>
+    <string name="AyuResetAllSettingsConfirmTitle">Сбросить все настройки?</string>
+    <string name="AyuResetAllSettingsConfirmBody">Все настройки AyuGram будут восстановлены до значений по умолчанию. Ваши API-ключи в Android Keystore и сохранённая история сообщений не будут удалены.</string>
+    <string name="AyuSettingsResetDone">Все настройки сброшены к значениям по умолчанию</string>
+    <string name="AyuBackupSecurityFooter">В целях безопасности 10 конфиденциальных полей с API-ключами и секретами (таких как ключи LLM, DeepL и хеши код-пароля) никогда не экспортируются и не импортируются, оставаясь надёжно изолированными в Android Keystore.</string>
+
+    <!-- Appearance & General (M3) -->
+    <string name="AyuAppearanceSettings">Внешний вид и общие</string>
+    <string name="AyuAppearanceSummary">Иконка · Удобство · Конфиденциальность</string>
+    <string name="AyuAppearanceSummaryStreamerOn">Режим стримера включён</string>
+    <string name="AyuStreamerModeHeader">Режим стримера</string>
+    <string name="AyuStreamerMode">Режим стримера</string>
+    <string name="AyuShowStreamerToggleInMenu">Показать переключатель в меню</string>
+    <string name="AyuStreamerModeInfo">Защищает экран от скриншотов и записи экрана (FLAG_SECURE), скрывает номера телефонов и предпросмотр уведомлений.</string>
+    <string name="AyuStreamerPhoneHidden">Скрыт</string>
+    <string name="AyuAppIconHeader">Иконка приложения</string>
+    <string name="AyuAppIcon">Иконка приложения</string>
+    <string name="AyuAppIconDefault">Стандартная</string>
+    <string name="AyuAppIconVintage">Винтажная</string>
+    <string name="AyuAppIconAqua">Аква</string>
+    <string name="AyuAppIconPremium">Премиум</string>
+    <string name="AyuAppIconTurbo">Турбо</string>
+    <string name="AyuAppIconNox">Ночная</string>
+    <string name="AyuAppIconChanged">Иконка приложения обновлена</string>
+    <string name="AyuAppIconInfo">Сразу меняет иконку на рабочем столе. Лаунчер может ненадолго обновить ярлыки.</string>
+    <string name="AyuChatAndFeedHeader">Чаты и лента</string>
+    <string name="AyuDisableAds">Отключить спонсорскую рекламу</string>
+    <string name="AyuDisableStories">Скрыть истории</string>
+    <string name="AyuPeerId">ID</string>
+    <string name="AyuPeerIdCopied">ID скопирован в буфер обмена</string>
+    <string name="AyuPeerIdDisplay">Отображение ID</string>
+    <string name="AyuPeerIdHidden">Скрыть</string>
+    <string name="AyuPeerIdTelegramApi">Telegram API</string>
+    <string name="AyuPeerIdBotApi">Bot API</string>
+    <string name="AyuShowMessageSeconds">Показывать секунды во времени</string>
+    <string name="AyuShowForwardedOriginalDate">Показывать дату оригинала пересланных</string>
+    <string name="AyuDisableGreetingSticker">Отключить приветственный стикер</string>
+    <string name="AyuFilterZalgo">Фильтровать Zalgo-текст</string>
+    <string name="AyuChatAndFeedInfo">Формат Bot API добавляет префикс -100 для каналов и супергрупп. Фильтр Zalgo скрывает избыточные комбинируемые символы и знаки подмены направления без изменения исходного текста.</string>
+    <string name="AyuNotificationsAndDownloadsHeader">Уведомления и загрузки</string>
+    <string name="AyuHideNotificationCounters">Скрыть счётчики папок и вкладок</string>
+    <string name="AyuHideNotificationBadge">Скрыть счётчик на иконке приложения</string>
+    <string name="AyuBlockDangerousAutoDownload">Блокировать автозагрузку опасных файлов</string>
+    <string name="AyuNotificationsAndDownloadsInfo">Потенциально опасные файлы (.apk, .exe, скрипты и файлы с поддельными именами) никогда не будут загружаться автоматически, однако ручная загрузка по нажатию останется доступной.</string>
+</resources>

@@ -268,4 +268,43 @@
     <string name="AyuResetAllSettingsConfirmBody">所有 AyuGram 偏好设置都将恢复为默认值。保存在 Android Keystore 中的 API 密钥与本地消息历史不会被删除。</string>
     <string name="AyuSettingsResetDone">已重置全部设置为默认值</string>
     <string name="AyuBackupSecurityFooter">出于安全考虑，10 个敏感 API 密钥与机密字段（如 LLM API 密钥、DeepL 密钥、密码哈希等）绝不会被导出或导入，始终安全隔离保存在 Android Keystore 中。</string>
+
+    <!-- Appearance & General (M3) -->
+    <string name="AyuAppearanceSettings">外观与常规</string>
+    <string name="AyuAppearanceSummary">应用图标 · 实用功能 · 隐私保护</string>
+    <string name="AyuAppearanceSummaryStreamerOn">主播模式已开启</string>
+    <string name="AyuStreamerModeHeader">主播模式</string>
+    <string name="AyuStreamerMode">主播模式</string>
+    <string name="AyuShowStreamerToggleInMenu">在菜单中显示主播模式开关</string>
+    <string name="AyuStreamerModeInfo">通过 FLAG_SECURE 防止截屏与录屏泄露画面，隐藏手机号码，并隐藏通知内容预览。</string>
+    <string name="AyuStreamerPhoneHidden">已隐藏</string>
+    <string name="AyuAppIconHeader">应用图标</string>
+    <string name="AyuAppIcon">应用图标</string>
+    <string name="AyuAppIconDefault">默认</string>
+    <string name="AyuAppIconVintage">复古</string>
+    <string name="AyuAppIconAqua">水蓝</string>
+    <string name="AyuAppIconPremium">尊享</string>
+    <string name="AyuAppIconTurbo">极速</string>
+    <string name="AyuAppIconNox">暗夜</string>
+    <string name="AyuAppIconChanged">应用图标已更新</string>
+    <string name="AyuAppIconInfo">立即切换桌面应用图标。系统桌面可能需要片刻刷新快捷方式。</string>
+    <string name="AyuChatAndFeedHeader">聊天与动态</string>
+    <string name="AyuDisableAds">屏蔽赞助广告</string>
+    <string name="AyuDisableStories">隐藏动态 (Stories)</string>
+    <string name="AyuPeerId">ID</string>
+    <string name="AyuPeerIdCopied">已复制 ID 到剪贴板</string>
+    <string name="AyuPeerIdDisplay">显示用户与会话 ID</string>
+    <string name="AyuPeerIdHidden">隐藏</string>
+    <string name="AyuPeerIdTelegramApi">Telegram API</string>
+    <string name="AyuPeerIdBotApi">Bot API</string>
+    <string name="AyuShowMessageSeconds">消息时间显示秒数</string>
+    <string name="AyuShowForwardedOriginalDate">显示转发消息的原始时间</string>
+    <string name="AyuDisableGreetingSticker">隐藏新对话问候贴纸</string>
+    <string name="AyuFilterZalgo">过滤 Zalgo 乱码字符</string>
+    <string name="AyuChatAndFeedInfo">Bot API 格式会为频道和超级群组添加 -100 前缀。过滤 Zalgo 会清除异常组合音标和方向控制字符，且不会篡改原始消息文本。</string>
+    <string name="AyuNotificationsAndDownloadsHeader">通知与下载</string>
+    <string name="AyuHideNotificationCounters">隐藏文件夹与标签页未读计数</string>
+    <string name="AyuHideNotificationBadge">隐藏桌面图标角标</string>
+    <string name="AyuBlockDangerousAutoDownload">拦截危险文件自动下载</string>
+    <string name="AyuNotificationsAndDownloadsInfo">开启后，.apk、.exe、脚本及伪装文件名等潜在危险文件将永远不会被自动下载，仍可手动点击下载。</string>
 </resources>
