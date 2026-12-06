@@ -187,6 +187,66 @@ data class AyuSettingsModel(
     fun withShowGhostToggleInDrawer(enabled: Boolean): AyuSettingsModel =
         copy(showGhostToggleInDrawer = enabled)
 
+    fun withFiltersEnabled(enabled: Boolean): AyuSettingsModel =
+        copy(filtersEnabled = enabled)
+
+    fun withFiltersEnabledInChats(enabled: Boolean): AyuSettingsModel =
+        copy(filtersEnabledInChats = enabled)
+
+    fun withHideFromBlocked(enabled: Boolean): AyuSettingsModel =
+        copy(hideFromBlocked = enabled)
+
+    fun withHideRepliesToBlocked(enabled: Boolean): AyuSettingsModel =
+        copy(hideRepliesToBlocked = enabled)
+
+    fun withShadowBanIds(ids: List<Long>): AyuSettingsModel =
+        copy(shadowBanIds = ids.distinct())
+
+    fun withTranslationProvider(provider: String): AyuSettingsModel =
+        copy(translationProvider = provider)
+
+    fun withKeepOriginalAfterTranslation(enabled: Boolean): AyuSettingsModel =
+        copy(keepOriginalAfterTranslation = enabled)
+
+    fun withDeepLMode(mode: String): AyuSettingsModel =
+        copy(deepLMode = mode)
+
+    fun withDeepLFormality(formality: String): AyuSettingsModel =
+        copy(deepLFormality = formality)
+
+    fun withDeepLxCustomApi(api: String): AyuSettingsModel =
+        copy(deepLxCustomApi = api)
+
+    fun withLlmApiFormat(format: String): AyuSettingsModel =
+        copy(llmApiFormat = format)
+
+    fun withLlmApiUrl(url: String): AyuSettingsModel =
+        copy(llmApiUrl = url)
+
+    fun withLlmModel(model: String): AyuSettingsModel =
+        copy(llmModel = model)
+
+    fun withLlmSystemPrompt(prompt: String): AyuSettingsModel =
+        copy(llmSystemPrompt = prompt)
+
+    fun withLlmTemperature(temperature: Double): AyuSettingsModel =
+        copy(llmTemperature = temperature)
+
+    fun withLlmUseContext(enabled: Boolean): AyuSettingsModel =
+        copy(llmUseContext = enabled)
+
+    fun withStripUrlTrackingParams(enabled: Boolean): AyuSettingsModel =
+        copy(stripUrlTrackingParams = enabled)
+
+    fun withImproveLinkPreviews(enabled: Boolean): AyuSettingsModel =
+        copy(improveLinkPreviews = enabled)
+
+    fun withDisableOpenLinkWarning(enabled: Boolean): AyuSettingsModel =
+        copy(disableOpenLinkWarning = enabled)
+
+    fun withLinkPreviewRules(rules: List<LinkPreviewRule>): AyuSettingsModel =
+        copy(linkPreviewRules = rules.toList())
+
     fun validated(): AyuSettingsModel {
         val cleanedGhost = LinkedHashMap<String, AyuGhostAccountSettings>()
         for ((key, value) in ghostModeSettings) {

@@ -1,5 +1,6 @@
 package one.ayugram.core
 
+import com.google.gson.FormattingStyle
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -38,6 +39,11 @@ object AyuBackupCodec {
     )
 
     private val gson = GsonBuilder().serializeNulls().disableHtmlEscaping().create()
+    private val prettyGson = GsonBuilder()
+        .serializeNulls()
+        .disableHtmlEscaping()
+        .setFormattingStyle(FormattingStyle.PRETTY.withIndent("    "))
+        .create()
 
     @JvmStatic
     fun stripSecretsRecursively(element: JsonElement): JsonElement = when {
@@ -227,6 +233,10 @@ object AyuBackupCodec {
     @JvmStatic
     fun exportDiffJson(settings: AyuSettingsModel): String =
         gson.toJson(exportDiffEnvelope(settings))
+
+    @JvmStatic
+    fun exportDiffPrettyJson(settings: AyuSettingsModel): String =
+        prettyGson.toJson(exportDiffEnvelope(settings))
 
     @JvmStatic
     fun exportDiffEnvelopeFromOverrides(rawOverrides: JsonObject): JsonObject {
