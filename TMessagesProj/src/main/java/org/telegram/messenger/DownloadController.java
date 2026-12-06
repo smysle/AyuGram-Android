@@ -18,6 +18,7 @@ import android.os.Build;
 import android.util.Pair;
 import android.util.SparseArray;
 
+import androidx.annotation.Nullable;
 import androidx.collection.LongSparseArray;
 
 import org.telegram.SQLite.SQLiteCursor;
@@ -34,6 +35,9 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
 
 public class DownloadController extends BaseController implements NotificationCenter.NotificationCenterDelegate {
 
@@ -685,12 +689,23 @@ public class DownloadController extends BaseController implements NotificationCe
         return canDownloadMediaInternal(messageObject, overrideSize);
     }
 
+    // AyuGram
+    private boolean isBlockedDangerousAutoDownload(@Nullable TLRPC.Document doc) {
+        return doc != null
+                && AyuConfig.getSettings().getBlockDangerousAutoDownload()
+                && AyuPolishPolicy.isDangerousAutoDownload(FileLoader.getDocumentFileName(doc), doc.mime_type);
+    }
+
     private int canDownloadMediaInternal(MessageObject message) {
         if (message == null || message.messageOwner == null) return 0;
         if (message.messageOwner.media instanceof TLRPC.TL_messageMediaStory) {
             return canPreloadStories() ? 2 : 0;
         }
         TLRPC.Message msg = message.messageOwner;
+        // AyuGram
+        if (isBlockedDangerousAutoDownload(MessageObject.getDocument(msg))) {
+            return 0;
+        }
         int type;
         boolean isVideo;
         if ((isVideo = MessageObject.isVideoMessage(msg)) || MessageObject.isGifMessage(msg) || MessageObject.isRoundVideoMessage(msg) || MessageObject.isGameMessage(msg)) {
@@ -781,6 +796,10 @@ public class DownloadController extends BaseController implements NotificationCe
             return canPreloadStories() ? 2 : 0;
         }
         TLRPC.Message msg = message.messageOwner;
+        // AyuGram
+        if (isBlockedDangerousAutoDownload(MessageObject.getDocument(msg))) {
+            return 0;
+        }
         int type;
         boolean isVideo;
         if ((isVideo = MessageObject.isVideoMessage(msg)) || MessageObject.isGifMessage(msg) || MessageObject.isRoundVideoMessage(msg) || MessageObject.isGameMessage(msg)) {
@@ -862,6 +881,10 @@ public class DownloadController extends BaseController implements NotificationCe
         if (message == null || message.media instanceof TLRPC.TL_messageMediaStory) {
             return canPreloadStories() ? 2 : 0;
         }
+        // AyuGram
+        if (isBlockedDangerousAutoDownload(MessageObject.getDocument(message))) {
+            return 0;
+        }
         int type;
         boolean isVideo;
         if ((isVideo = MessageObject.isVideoMessage(message)) || MessageObject.isGifMessage(message) || MessageObject.isRoundVideoMessage(message) || MessageObject.isGameMessage(message)) {
@@ -942,6 +965,10 @@ public class DownloadController extends BaseController implements NotificationCe
     public int canDownloadMedia(TLRPC.Message message, TLRPC.MessageMedia media) {
         if (message == null || media instanceof TLRPC.TL_messageMediaStory) {
             return canPreloadStories() ? 2 : 0;
+        }
+        // AyuGram
+        if (media != null && isBlockedDangerousAutoDownload(media.document)) {
+            return 0;
         }
         int type;
         boolean isVideo = false;
@@ -1143,12 +1170,20 @@ public class DownloadController extends BaseController implements NotificationCe
         } else {
             queue = documentDownloadQueue;
         }
+        // AyuGram
+        boolean skippedDangerous = false;
         for (int a = 0; a < objects.size(); a++) {
             DownloadObject downloadObject = objects.get(a);
             String path;
             TLRPC.PhotoSize photoSize = null;
             if (downloadObject.object instanceof TLRPC.Document) {
                 TLRPC.Document document = (TLRPC.Document) downloadObject.object;
+                // AyuGram
+                if (isBlockedDangerousAutoDownload(document)) {
+                    getMessagesStorage().removeFromDownloadQueue(downloadObject.id, downloadObject.type, false);
+                    skippedDangerous = true;
+                    continue;
+                }
                 path = FileLoader.getAttachFileName(document);
             } else if (downloadObject.object instanceof TLRPC.Photo) {
                 TLRPC.Photo photo = (TLRPC.Photo) downloadObject.object;
@@ -1183,6 +1218,10 @@ public class DownloadController extends BaseController implements NotificationCe
                 downloadQueueKeys.put(path, downloadObject);
                 downloadQueuePairs.put(new Pair<>(downloadObject.id, downloadObject.type), downloadObject);
             }
+        }
+        // AyuGram
+        if (skippedDangerous && queue.isEmpty()) {
+            newDownloadObjectsAvailable(type);
         }
     }
 

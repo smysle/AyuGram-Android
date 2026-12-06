@@ -47,6 +47,7 @@ import android.util.Base64;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.collection.LongSparseArray;
 import androidx.core.graphics.ColorUtils;
 
@@ -110,6 +111,8 @@ import org.telegram.ui.community.CommunityUtils;
 import org.telegram.ui.web.BotWebViewContainer;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
 import one.ayugram.translator.AyuTranslateBridge;
 
 import java.io.BufferedReader;
@@ -3950,6 +3953,96 @@ public class MessageObject {
 
     public boolean shouldHideLinks() {
         return messageOwner != null && messageOwner.peer_id != null && !isOut() && !isSponsored() && MessagesController.getInstance(currentAccount).isUntrustedDialog(getDialogId());
+    }
+
+    // AyuGram
+    private boolean ayuZalgoFilteredText;
+    private boolean ayuZalgoFilteredCaption;
+
+    // AyuGram
+    public static void applyAyuZalgoFilter(@Nullable SpannableStringBuilder sb) {
+        if (!AyuConfig.getSettings().getFilterZalgo() || sb == null || sb.length() == 0) {
+            return;
+        }
+        String src = sb.toString();
+        if (!AyuPolishPolicy.containsZalgo(src)) {
+            return;
+        }
+        String filtered = AyuPolishPolicy.filterZalgo(src);
+        int len = Math.min(src.length(), filtered.length());
+        for (int i = 0; i < len; i++) {
+            if (src.charAt(i) != filtered.charAt(i)) {
+                sb.replace(i, i + 1, "\u2060");
+            }
+        }
+    }
+
+    // AyuGram
+    public static CharSequence applyAyuZalgoFilterCopy(@Nullable CharSequence text) {
+        if (!AyuConfig.getSettings().getFilterZalgo() || text == null || text.length() == 0) {
+            return text;
+        }
+        if (!AyuPolishPolicy.containsZalgo(text)) {
+            return text;
+        }
+        if (text instanceof Spanned) {
+            SpannableStringBuilder sb = new SpannableStringBuilder(text);
+            applyAyuZalgoFilter(sb);
+            return sb;
+        }
+        return AyuPolishPolicy.filterZalgo(text.toString());
+    }
+
+    // AyuGram
+    private boolean hasAnyAyuZalgoSourceText() {
+        if (messageOwner == null) {
+            return false;
+        }
+        if (!TextUtils.isEmpty(messageOwner.message) && AyuPolishPolicy.containsZalgo(messageOwner.message)) {
+            return true;
+        }
+        if (translated && messageOwner.translatedText != null && AyuPolishPolicy.containsZalgo(messageOwner.translatedText.text)) {
+            return true;
+        }
+        if (summarized && messageOwner.summaryText != null && AyuPolishPolicy.containsZalgo(messageOwner.summaryText.text)) {
+            return true;
+        }
+        if (translated && summarized && messageOwner.translatedSummaryText != null && AyuPolishPolicy.containsZalgo(messageOwner.translatedSummaryText.text)) {
+            return true;
+        }
+        return false;
+    }
+
+    // AyuGram
+    public boolean updateAyuZalgoFilter() {
+        final boolean wantFilter = AyuConfig.getSettings().getFilterZalgo();
+        boolean updated = false;
+        if (ayuZalgoFilteredText != wantFilter) {
+            ayuZalgoFilteredText = wantFilter;
+            if ((type == TYPE_TEXT || type == TYPE_EMOJIS)
+                    && messageOwner != null
+                    && messageOwner.action == null
+                    && !TextUtils.isEmpty(messageOwner.message)
+                    && hasAnyAyuZalgoSourceText()) {
+                final boolean wasTranslated = translated || summarized;
+                translated = false;
+                summarized = false;
+                ayuKeptOriginal = false;
+                applyNewText(messageOwner.message);
+                if (wasTranslated) {
+                    updateTranslation(false);
+                }
+                updated = true;
+            }
+        }
+        if (ayuZalgoFilteredCaption != wantFilter) {
+            ayuZalgoFilteredCaption = wantFilter;
+            if (caption != null && hasAnyAyuZalgoSourceText()) {
+                generateCaption();
+                updated = true;
+            }
+        }
+        return updated;
     }
 
     public boolean updateLinksHidden() {
@@ -8025,6 +8118,15 @@ public class MessageObject {
 
             addEntitiesToText(caption, useManualParse);
             caption = FormattedDateSpan.applyFormatedDateEntities(caption);
+            // AyuGram
+            ayuZalgoFilteredCaption = AyuConfig.getSettings().getFilterZalgo();
+            if (ayuZalgoFilteredCaption) {
+                if (caption instanceof SpannableStringBuilder) {
+                    applyAyuZalgoFilter((SpannableStringBuilder) caption);
+                } else {
+                    caption = applyAyuZalgoFilterCopy(caption);
+                }
+            }
             if (isVideo()) {
                 addUrlsByPattern(isOutOwner(), caption, true, 3, (int) getDuration(), false);
             } else if (isMusic() || isVoice()) {
@@ -8969,6 +9071,15 @@ public class MessageObject {
             messageText = new SpannableStringBuilder(messageText);
         }
         final boolean hasUrls = addEntitiesToText(messageText, useManualParse);
+        // AyuGram
+        ayuZalgoFilteredText = AyuConfig.getSettings().getFilterZalgo();
+        if (ayuZalgoFilteredText) {
+            if (messageText instanceof SpannableStringBuilder) {
+                applyAyuZalgoFilter((SpannableStringBuilder) messageText);
+            } else {
+                messageText = applyAyuZalgoFilterCopy(messageText);
+            }
+        }
         textLinksHidden = shouldHideLinks();
         if (textLinksHidden) {
             removeLinks(messageText);

@@ -162,6 +162,9 @@ import org.telegram.ui.bots.ChatAttachAlertBotWebViewLayout;
 import org.telegram.ui.bots.SetupEmojiStatusSheet;
 import org.telegram.ui.bots.WebViewRequestProps;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -5044,7 +5047,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                         FileLog.e(e2);
                                     }
                                 };
-                                if (!DownloadController.getInstance(UserConfig.selectedAccount).canDownloadMedia(DownloadController.AUTODOWNLOAD_TYPE_DOCUMENT, contentLength)) {
+                                // AyuGram
+                                final boolean blockDangerousWebDownload = AyuConfig.getSettings().getBlockDangerousAutoDownload()
+                                        && AyuPolishPolicy.isDangerousAutoDownload(filename, mimeType);
+                                if (blockDangerousWebDownload || !DownloadController.getInstance(UserConfig.selectedAccount).canDownloadMedia(DownloadController.AUTODOWNLOAD_TYPE_DOCUMENT, contentLength)) {
                                     AlertDialog.Builder builder = new AlertDialog.Builder(getContext());
                                     builder.setTitle(getString(R.string.WebDownloadAlertTitle));
                                     builder.setMessage(AndroidUtilities.replaceTags(contentLength > 0 ? formatString(R.string.WebDownloadAlertInfoWithSize, filename, AndroidUtilities.formatFileSize(contentLength)) : formatString(R.string.WebDownloadAlertInfo, filename)));

@@ -89,6 +89,8 @@ import org.telegram.utils.settings.SharedSettings;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
 import one.ayugram.ui.AyuSettingsActivity;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
@@ -214,7 +216,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             .createObserversGroup(this)
             .add(NotificationCenter.updateInterfaces)
             .add(NotificationCenter.starBalanceUpdated)
-            .add(NotificationCenter.newSuggestionsAvailable);
+            .add(NotificationCenter.newSuggestionsAvailable)
+            // AyuGram
+            .addGlobal(NotificationCenter.ayuStreamerModeChanged);
 
         if (arguments != null) {
             hasMainTabs = arguments.getBoolean("hasMainTabs", false);
@@ -505,7 +509,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.starBalanceUpdated) {
+        // AyuGram
+        if (id == NotificationCenter.starBalanceUpdated || id == NotificationCenter.ayuStreamerModeChanged) {
             setInfo();
             if (listView != null) {
                 listView.adapter.update(true);
@@ -532,7 +537,11 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         titleView.setText(UserObject.getUserName(user));
         final StringBuilder sb = new StringBuilder();
         if (user != null) {
-            sb.append(PhoneFormat.getInstance().format("+" + user.phone));
+            // AyuGram
+            final String formattedPhone = PhoneFormat.getInstance().format("+" + user.phone);
+            sb.append(AyuConfig.getSettings().getStreamerMode()
+                    ? AyuPolishPolicy.maskPhoneNumber(formattedPhone)
+                    : formattedPhone);
         }
         final String username = UserObject.getPublicUsername(user);
         if (username != null) {
@@ -755,12 +764,22 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             ));
             items.add(UItem.asShadow(null));
         } else if (suggestions.contains("VALIDATE_PHONE_NUMBER") && getUserConfig().getCurrentUser() != null) {
+            // AyuGram
+            final String formattedPhone = PhoneFormat.getInstance().format("+" + getUserConfig().getCurrentUser().phone);
+            final String displayPhone = AyuConfig.getSettings().getStreamerMode()
+                    ? AyuPolishPolicy.maskPhoneNumber(formattedPhone)
+                    : formattedPhone;
             items.add(SuggestionCell.Factory.of(
-                formatString(R.string.CheckPhoneNumber, PhoneFormat.getInstance().format("+" + getUserConfig().getCurrentUser().phone)),
+                formatString(R.string.CheckPhoneNumber, displayPhone),
                 replaceSingleTag(getString(R.string.CheckPhoneNumberInfo), () -> {
                     Browser.openUrl(getContext(), getString(R.string.CheckPhoneNumberLearnMoreUrl));
                 }),
                 getString(R.string.CheckPhoneNumberNo), v -> {
+                    // AyuGram
+                    if (AyuConfig.getSettings().getStreamerMode()) {
+                        BulletinFactory.of(this).createSimpleBulletin(R.raw.info, getString(R.string.AyuStreamerPhoneHidden)).show();
+                        return;
+                    }
                     presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
                 },
                 replaceUnderstood(getString(R.string.CheckPhoneNumberYes2)), v -> {

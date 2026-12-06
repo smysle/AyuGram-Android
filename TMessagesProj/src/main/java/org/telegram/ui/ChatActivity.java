@@ -3050,7 +3050,8 @@ public class ChatActivity extends BaseFragment implements
             .addGlobal(NotificationCenter.goingToPreviewTheme)
             // AyuGram
             .addGlobal(NotificationCenter.ayuFiltersUpdated)
-            .addGlobal(NotificationCenter.ayuTranslationSettingsChanged);
+            .addGlobal(NotificationCenter.ayuTranslationSettingsChanged)
+            .addGlobal(NotificationCenter.ayuAppearanceSettingsChanged);
 
         if (chatMode == MODE_EDIT_BUSINESS_LINK) {
             observersGroup.add(NotificationCenter.businessLinksUpdated);
@@ -23728,6 +23729,34 @@ public class ChatActivity extends BaseFragment implements
             updateVisibleRows();
             updatePinnedMessageView(true);
             updateTopPanel(true);
+        } else if (id == NotificationCenter.ayuAppearanceSettingsChanged) {
+            // AyuGram
+            if (AyuConfig.getSettings().getDisableAds()) {
+                boolean removedAds = false;
+                if (botSponsoredMessage != null) {
+                    botSponsoredMessage = null;
+                    updateTopPanel(true);
+                }
+                if (notPushedSponsoredMessages != null && !notPushedSponsoredMessages.isEmpty()) {
+                    notPushedSponsoredMessages.clear();
+                }
+                for (int i = messages.size() - 1; i >= 0; i--) {
+                    MessageObject msg = messages.get(i);
+                    if (msg != null && msg.isSponsored()) {
+                        messages.remove(i);
+                        removedAds = true;
+                    }
+                }
+                if (removedAds) {
+                    sponsoredMessagesAdded = false;
+                    if (chatAdapter != null) {
+                        chatAdapter.notifyDataSetChanged(false);
+                    }
+                }
+            } else if (!sponsoredMessagesAdded) {
+                addSponsoredMessages(false);
+            }
+            updateVisibleRows();
         } else if (id == NotificationCenter.messagesDeleted) {
             boolean scheduled = (Boolean) args[2];
             if (scheduled != (chatMode == MODE_SCHEDULED)) {
@@ -26426,7 +26455,8 @@ public class ChatActivity extends BaseFragment implements
     private Pattern sponsoredUrlPattern;
     private MessageObject botSponsoredMessage;
     private void addSponsoredMessages(boolean animated) {
-        if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {
+        // AyuGram
+        if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || AyuConfig.getSettings().getDisableAds() || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {
             return;
         }
         MessagesController.SponsoredMessagesInfo res = getMessagesController().getSponsoredMessages(dialog_id);
@@ -34379,7 +34409,8 @@ public class ChatActivity extends BaseFragment implements
             businessLinksEmptyView = new BusinessLinksEmptyView(getContext(), this, businessLink, getResourceProvider());
             businessLinksEmptyView.setBackground(Theme.createServiceDrawable(AndroidUtilities.dp(24), businessLinksEmptyView, contentView, getThemedPaint(Theme.key_paint_chatActionBackground)));
             emptyViewContainer.addView(businessLinksEmptyView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
-        } else if (preloadedGreetingsSticker != null && currentUser != null && !userBlocked || userInfo != null && getDialogId() != getUserConfig().getClientUserId() && (userInfo.contact_require_premium && !getUserConfig().isPremium() || userInfo.send_paid_messages_stars > StarsController.getInstance(currentAccount).getBalance().amount)) {
+        // AyuGram
+        } else if ((!AyuConfig.getSettings().getDisableGreetingSticker() && preloadedGreetingsSticker != null && currentUser != null && !userBlocked) || userInfo != null && getDialogId() != getUserConfig().getClientUserId() && (userInfo.contact_require_premium && !getUserConfig().isPremium() || userInfo.send_paid_messages_stars > StarsController.getInstance(currentAccount).getBalance().amount)) {
             greetingsViewContainer = new ChatGreetingsView(getContext(), currentUser, currentAccount, preloadedGreetingsSticker, themeDelegate) {
                 @Override
                 protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -34425,7 +34456,8 @@ public class ChatActivity extends BaseFragment implements
                     emptyMessage = LocaleController.getString(R.string.NoScheduledMessages);
                 } else if (currentUser != null && currentUser.id != 777000 && currentUser.id != 429000 && currentUser.id != 4244000 && MessagesController.isSupportUser(currentUser)) {
                     emptyMessage = LocaleController.getString(R.string.GotAQuestion);
-                } else if (chatMode != MODE_SUGGESTIONS && (currentUser == null || currentUser.self || currentUser.deleted || userBlocked)) {
+                // AyuGram
+                } else if (chatMode != MODE_SUGGESTIONS && (currentUser == null || currentUser.self || currentUser.deleted || userBlocked || AyuConfig.getSettings().getDisableGreetingSticker())) {
                     emptyMessage = LocaleController.getString(R.string.NoMessages);
                 }
                 if (emptyMessage == null) {

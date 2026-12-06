@@ -65,6 +65,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ChatThemeController;
 // AyuGram
+import one.ayugram.AyuConfig;
 import one.ayugram.filters.AyuFilterController;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.ContactsController;
@@ -2462,6 +2463,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 nameString = ((String) nameString).replace('\n', ' ');
             }
             CharSequence nameStringFinal = nameString;
+            // AyuGram
+            nameStringFinal = MessageObject.applyAyuZalgoFilterCopy(nameStringFinal);
             if (nameLayoutEllipsizeByGradient) {
                 nameLayoutFits = nameStringFinal.length() == TextUtils.ellipsize(nameStringFinal, Theme.dialogs_namePaint[paintIndex], ellipsizeWidth, TextUtils.TruncateAt.END).length();
                 ellipsizeWidth += dp(48);
@@ -2753,6 +2756,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     messageString = s;
                 }
             }
+        }
+        // AyuGram
+        messageString = MessageObject.applyAyuZalgoFilterCopy(messageString);
+        if (messageNameString != null) {
+            messageNameString = MessageObject.applyAyuZalgoFilterCopy(messageNameString);
         }
         messageWidth = Math.max(dp(12), messageWidth);
         buttonTop = dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 58 : 62);
@@ -6318,6 +6326,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         public boolean lastDrawnHasCall;
         // AyuGram
         private int lastAyuFilterVersion = -1;
+        private boolean lastAyuFilterZalgo;
 
 
         public float typingProgres;
@@ -6387,6 +6396,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             boolean translated = MessagesController.getInstance(currentAccount).getTranslateController().isTranslatingDialog(currentDialogId);
             // AyuGram
             int ayuFilterVersion = AyuFilterController.getInstance(currentAccount).getRevision();
+            boolean ayuFilterZalgo = AyuConfig.getSettings().getFilterZalgo();
             if (lastDrawnSizeHash == sizeHash &&
                     lastDrawnMessageId == messageHash &&
                     lastDrawnTranslated == translated &&
@@ -6399,6 +6409,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     lastDrawnPinned == drawPin &&
                     lastDrawnHasCall == hasCall &&
                     lastAyuFilterVersion == ayuFilterVersion &&
+                    lastAyuFilterZalgo == ayuFilterZalgo &&
                     DialogCell.this.draftVoice == draftVoice) {
                 return false;
             }
@@ -6437,6 +6448,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             lastDrawnTranslated = translated;
             // AyuGram
             lastAyuFilterVersion = ayuFilterVersion;
+            lastAyuFilterZalgo = ayuFilterZalgo;
 
             return true;
         }

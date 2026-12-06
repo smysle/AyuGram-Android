@@ -6375,10 +6375,21 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         final boolean ayuNowDeleted = AyuMessagesController.getInstance(currentAccount).isMessageDeleted(messageObject);
         final boolean ayuNowSemiTransparent = AyuConfig.getSettings().getSemiTransparentDeletedMessages();
         final String ayuMarksKey = AyuConfig.getSettings().getDeletedMark() + "\0" + AyuConfig.getSettings().getEditedMark();
-        if (ayuWasDeleted != ayuNowDeleted || ayuWasSemiTransparent != ayuNowSemiTransparent || !TextUtils.equals(ayuLastMarksKey, ayuMarksKey)) {
+        final boolean ayuNowShowSeconds = AyuConfig.getSettings().getShowMessageSeconds();
+        final boolean ayuNowShowFwdDate = AyuConfig.getSettings().getShowForwardedOriginalDate();
+        if (ayuWasDeleted != ayuNowDeleted
+                || ayuWasSemiTransparent != ayuNowSemiTransparent
+                || !TextUtils.equals(ayuLastMarksKey, ayuMarksKey)
+                || ayuShowSeconds != ayuNowShowSeconds
+                || ayuShowFwdDate != ayuNowShowFwdDate) {
             ayuWasDeleted = ayuNowDeleted;
             ayuWasSemiTransparent = ayuNowSemiTransparent;
             ayuLastMarksKey = ayuMarksKey;
+            ayuShowSeconds = ayuNowShowSeconds;
+            ayuShowFwdDate = ayuNowShowFwdDate;
+            dataChanged = true;
+        }
+        if (messageObject.updateAyuZalgoFilter()) {
             dataChanged = true;
         }
         if (messageChanged || dataChanged || groupChanged || pollChanged || widthChanged && messageObject.isPoll() || isPhotoDataChanged(messageObject) || pinnedBottom != bottomNear || pinnedTop != topNear) {
@@ -15678,15 +15689,24 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
      * time it is (an album's), `editDate` the latest edit. Also a widget's estimate of the corner its time takes
      * before a cell lays it out (RichWidgetBlock#estimateSafeArea).
      */
+    // AyuGram
+    private static String formatAyuTime(long dateSeconds) {
+        return (AyuConfig.getSettings().getShowMessageSeconds()
+                ? LocaleController.getInstance().getFormatterDayWithSeconds()
+                : LocaleController.getInstance().getFormatterDay()).format(dateSeconds * 1000L);
+    }
+
     public static String timeString(MessageObject current, MessageObject message, boolean edited, int editDate) {
         if (current.notime || current.isSponsored() || current.isQuickReply() || current.isWelcomeMessage()) {
             return "";
         } else if (current.scheduled && current.messageOwner.date == 0x7FFFFFFE) {
             return "";
         } else if (current.realDate != 0) {
-            return LocaleController.formatSmallDateChat(current.realDate) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (current.realDate) * 1000);
+            // AyuGram
+            return LocaleController.formatSmallDateChat(current.realDate) + ", " + formatAyuTime(current.realDate);
         } else if (current.isRepostPreview) {
-            return LocaleController.formatSmallDateChat(message.messageOwner.date) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+            // AyuGram
+            return LocaleController.formatSmallDateChat(message.messageOwner.date) + ", " + formatAyuTime(message.messageOwner.date);
         } else if (edited) {
             if (AppGlobalConfig.getInstance(current.currentAccount).messagePrimaryEditedDate.get()) {
                 if (editDate == 0 && current.isEditing()) {
@@ -15694,7 +15714,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
                 return LocaleController.formatPmEditedDate(editDate);
             }
-            return AyuHistoryPolicy.formatEditedLabel(AyuConfig.getSettings(), getString(R.string.EditedMessage)) + " " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+            // AyuGram
+            return AyuHistoryPolicy.formatEditedLabel(AyuConfig.getSettings(), getString(R.string.EditedMessage)) + " " + formatAyuTime(message.messageOwner.date);
         } else if (current.isSaved && current.messageOwner.fwd_from != null && (current.messageOwner.fwd_from.date != 0 || current.messageOwner.fwd_from.saved_date != 0)
                 // A widget keeps its time alone in Saved Messages: the pill over its corner stays short.
                 && !(MessageObject.getMedia(current.messageOwner) instanceof TLRPC.TL_messageMediaWidget)) {
@@ -15704,7 +15725,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             return LocaleController.formatSeenDate(date);
         }
-        return LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+        // AyuGram
+        return formatAyuTime(message.messageOwner.date);
     }
 
     void measureTime(MessageObject messageObject) {
@@ -17294,7 +17316,17 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             return forwardedString;
         } else {
-            return getString(R.string.ForwardedFrom);
+            // AyuGram
+            String base = getString(R.string.ForwardedFrom);
+            if (AyuConfig.getSettings().getShowForwardedOriginalDate()
+                    && messageObject != null
+                    && messageObject.messageOwner != null
+                    && messageObject.messageOwner.fwd_from != null
+                    && messageObject.messageOwner.fwd_from.date != 0
+                    && TextUtils.isEmpty(messageObject.messageOwner.fwd_from.psa_type)) {
+                return base + " · " + LocaleController.formatPmFwdDate(messageObject.messageOwner.fwd_from.date);
+            }
+            return base;
         }
     }
 
@@ -17586,6 +17618,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private boolean ayuWasDeleted;
     private boolean ayuWasSemiTransparent;
     private String ayuLastMarksKey;
+    private boolean ayuShowSeconds;
+    private boolean ayuShowFwdDate;
     private boolean ayuInsideDrawInternalLayer;
 
     private float getAyuDeletedAlpha() {

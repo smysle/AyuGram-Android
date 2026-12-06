@@ -121,6 +121,8 @@ import org.telegram.messenger.LocaleController;
 
 import one.ayugram.AyuConfig;
 import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.polish.AyuStreamerController;
+import one.ayugram.ui.AyuAppearanceSettingsActivity;
 import one.ayugram.ui.AyuGhostSettingsActivity;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
@@ -509,6 +511,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private ActionBarMenuItem passcodeItem;
     // AyuGram
     private ActionBarMenuItem ghostItem;
+    private ActionBarMenuItem streamerItem;
     private ActionBarMenuItem downloadsItem;
     private DownloadProgressIcon downloadProgressIcon;
     private boolean downloadsItemVisible;
@@ -2862,6 +2865,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             observersGroup.addGlobal(NotificationCenter.didSetPasscode);
             // AyuGram
             observersGroup.addGlobal(NotificationCenter.ayuGhostModeChanged);
+            observersGroup.addGlobal(NotificationCenter.ayuStreamerModeChanged);
+            observersGroup.addGlobal(NotificationCenter.ayuAppearanceSettingsChanged);
         }
         observersGroup
             .add(NotificationCenter.messagesDeleted)
@@ -3228,6 +3233,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             ghostItem.setContentDescription(getString(R.string.AyuGhostMode));
             ghostItem.setOnLongClickListener(v -> {
                 presentFragment(new AyuGhostSettingsActivity());
+                return true;
+            });
+            streamerItem = menu.addItem(6, R.drawable.msg_screencast_off);
+            streamerItem.setContentDescription(getString(R.string.AyuStreamerMode));
+            streamerItem.setOnLongClickListener(v -> {
+                presentFragment(new AyuAppearanceSettingsActivity());
                 return true;
             });
 
@@ -3633,7 +3644,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 public int getTabCounter(int tabId) {
-                    if (initialDialogsType == DIALOGS_TYPE_FORWARD) {
+                    // AyuGram
+                    if (initialDialogsType == DIALOGS_TYPE_FORWARD || AyuConfig.getSettings().getHideNotificationCounters()) {
                         return 0;
                     }
                     if (tabId == filterTabsView.getDefaultTabId()) {
@@ -3890,6 +3902,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     // AyuGram
                     AyuGhostController.getInstance(currentAccount).toggleGhostMode();
                     checkUi_itemGhostVisibility();
+                } else if (id == 6) {
+                    // AyuGram
+                    AyuStreamerController.toggleStreamerMode();
+                    checkUi_itemStreamerVisibility();
                 } else if (id == 11) {
                     openAccountSelector(switchItem);
                 } else if (id == add_to_folder) {
@@ -7416,7 +7432,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 showArchiveHelp();
             }
         }
-        if (canShowStoryHint && !storyHintShown && storyHint != null && storiesEnabled) {
+        // AyuGram
+        if (canShowStoryHint && !storyHintShown && storyHint != null && storiesEnabled && !AyuConfig.getSettings().getDisableStories()) {
             storyHintShown = true;
             canShowStoryHint = false;
             storyHint.show();
@@ -8911,7 +8928,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             floatingButton3.setButtonVisible(isVisible, animated);
         }
         if (floatingButtonStories != null) {
-            floatingButtonStories.setButtonVisible(isVisible, animated);
+            // AyuGram
+            floatingButtonStories.setButtonVisible(isVisible && !AyuConfig.getSettings().getDisableStories(), animated);
         }
     }
 
@@ -10891,6 +10909,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         } else if (id == NotificationCenter.ayuGhostModeChanged) {
             // AyuGram
             checkUi_itemGhostVisibility();
+        } else if (id == NotificationCenter.ayuStreamerModeChanged) {
+            // AyuGram
+            checkUi_itemStreamerVisibility();
+        } else if (id == NotificationCenter.ayuAppearanceSettingsChanged) {
+            // AyuGram
+            updateStoriesVisibility(false);
+            updateFloatingButtonVisibility(false);
+            if (filterTabsView != null) {
+                filterTabsView.checkTabsCounter();
+            }
+            updateVisibleRows(0);
         } else if (id == NotificationCenter.needReloadRecentDialogsSearch) {
             if (searchViewPager != null && searchViewPager.dialogsSearchAdapter != null) {
                 searchViewPager.dialogsSearchAdapter.loadRecentSearch();
@@ -12728,9 +12757,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (StoryRecorder.isVisible() || (getLastStoryViewer() != null && getLastStoryViewer().isFullyVisible())) {
             animated = false;
         }
-        boolean onlySelfStories = !isArchive() && getStoriesController().hasOnlySelfStories();
-        boolean newVisibility;
-        if (communityId != 0) {
+        // AyuGram
+        final boolean disableStories = AyuConfig.getSettings().getDisableStories();
+        boolean onlySelfStories = !disableStories && !isArchive() && getStoriesController().hasOnlySelfStories();
+        final boolean newVisibility;
+        if (disableStories || communityId != 0) {
             newVisibility = false;
         } else if (isArchive()) {
             newVisibility = !getStoriesController().getHiddenList().isEmpty();
@@ -13698,6 +13729,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 () -> presentFragment(new AyuGhostSettingsActivity())
             );
         }
+        if (AyuConfig.getSettings().getShowStreamerToggleInDrawer()) {
+            io.addChecked(
+                AyuStreamerController.isStreamerModeActive(),
+                R.drawable.msg_screencast_off,
+                getString(R.string.AyuStreamerMode),
+                AyuStreamerController::toggleStreamerMode,
+                () -> presentFragment(new AyuAppearanceSettingsActivity())
+            );
+        }
         io.addGap();
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
@@ -14069,6 +14109,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         checkUi_itemSpeedVisibility();
         checkUi_itemPasscodeVisibility();
         checkUi_itemGhostVisibility();
+        checkUi_itemStreamerVisibility();
         checkUi_itemSearchVisibility();
     }
 
@@ -14116,6 +14157,22 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final float factor = factor0 * factor1 * factor2 * factor3;
         FragmentFloatingButton.setAnimatedVisibility(ghostItem, factor);
         ghostItem.setIconColor(getThemedColor(isGhostActive ? Theme.key_windowBackgroundWhiteBlueIcon : Theme.key_actionBarDefaultIcon));
+    }
+
+    // AyuGram
+    private void checkUi_itemStreamerVisibility() {
+        if (streamerItem == null) {
+            return;
+        }
+        final boolean isStreamerActive = AyuStreamerController.isStreamerModeActive();
+        final boolean showToggle = AyuConfig.getSettings().getShowStreamerToggleInDrawer();
+        final float factor0 = (isStreamerActive || showToggle) ? 1 : 0;
+        final float factor1 = 1f - animatorSearchVisible.getFloatValue();
+        final float factor2 = 1f - getRightSlidingProgress();
+        final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
+        final float factor = factor0 * factor1 * factor2 * factor3;
+        FragmentFloatingButton.setAnimatedVisibility(streamerItem, factor);
+        streamerItem.setIconColor(getThemedColor(isStreamerActive ? Theme.key_windowBackgroundWhiteBlueIcon : Theme.key_actionBarDefaultIcon));
     }
 
     private void checkUi_itemDownloadsVisibility() {

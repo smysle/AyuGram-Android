@@ -67,6 +67,7 @@ import androidx.core.graphics.drawable.IconCompat;
 import com.google.common.collect.Lists;
 
 // AyuGram
+import one.ayugram.AyuConfig;
 import one.ayugram.filters.AyuFilterController;
 
 import org.telegram.messenger.support.LongSparseIntArray;
@@ -395,7 +396,8 @@ public class NotificationsController extends BaseController implements Notificat
                     systemNotificationManager.createNotificationChannel(new NotificationChannel(
                             channelId, "TON Connect", NotificationManager.IMPORTANCE_DEFAULT));
                 }
-                boolean hidePreview = AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter
+                // AyuGram
+                boolean hidePreview = isNotificationContentHidden()
                         || !getAccountInstance().getNotificationsSettings().getBoolean("EnablePreviewAll", true);
                 String message = TextUtils.isEmpty(dapp) || hidePreview
                         ? LocaleController.getString(R.string.NotificationWalletTonConnectRequest)
@@ -571,7 +573,8 @@ public class NotificationsController extends BaseController implements Notificat
                 }
                 popupArray.add(0, messageObject);
             }
-            if (!popupArray.isEmpty() && !AndroidUtilities.needShowPasscode() && !SharedConfig.isWaitingForPasscodeEnter) {
+            // AyuGram
+            if (!popupArray.isEmpty() && !isNotificationContentHidden()) {
                 AndroidUtilities.runOnUIThread(() -> {
                     popupReplyMessages = popupArray;
                     Intent popupIntent = new Intent(ApplicationLoader.applicationContext, PopupNotificationActivity.class);
@@ -1340,7 +1343,8 @@ public class NotificationsController extends BaseController implements Notificat
                 notifyCheck = isLast;
             }
 
-            if (!popupArrayAdd.isEmpty() && !AndroidUtilities.needShowPasscode() && !SharedConfig.isWaitingForPasscodeEnter) {
+            // AyuGram
+            if (!popupArrayAdd.isEmpty() && !isNotificationContentHidden()) {
                 int popupFinal = popup;
                 AndroidUtilities.runOnUIThread(() -> {
                     popupMessages.addAll(0, popupArrayAdd);
@@ -1874,7 +1878,18 @@ public class NotificationsController extends BaseController implements Notificat
         notificationsQueue.postRunnable(() -> setBadge(getTotalAllUnreadCount()));
     }
 
+    // AyuGram
+    private boolean isNotificationContentHidden() {
+        return AndroidUtilities.needShowPasscode()
+                || SharedConfig.isWaitingForPasscodeEnter
+                || AyuConfig.getSettings().getStreamerMode();
+    }
+
     private void setBadge(int count) {
+        // AyuGram
+        if (AyuConfig.getSettings().getHideNotificationBadge()) {
+            count = 0;
+        }
         if (lastBadgeCount == count) {
             return;
         }
@@ -1884,7 +1899,8 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     public String getShortStringForMessage(MessageObject messageObject, String[] userName, boolean[] preview) {
-        if (AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter) {
+        // AyuGram
+        if (isNotificationContentHidden()) {
             return LocaleController.getString(R.string.NotificationHiddenMessage);
         }
         long dialogId = messageObject.messageOwner.dialog_id;
@@ -2580,7 +2596,8 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     private String getStringForMessage(MessageObject messageObject, boolean shortMessage, boolean[] text, boolean[] preview) {
-        if (AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter) {
+        // AyuGram
+        if (isNotificationContentHidden()) {
             return LocaleController.getString(R.string.YouHaveNewMessage);
         }
         if (messageObject.isStoryPush || messageObject.isStoryMentionPush) {
@@ -4229,7 +4246,8 @@ public class NotificationsController extends BaseController implements Notificat
                 TLRPC.TL_message msg = new TLRPC.TL_message();
                 msg.date = (int) (System.currentTimeMillis() / 1000L);
                 int storiesCount = 0;
-                boolean hidden = false;
+                // AyuGram
+                boolean hidden = isNotificationContentHidden();
                 for (int i = 0; i < storyPushMessages.size(); ++i) {
                     hidden |= storyPushMessages.get(i).hidden;
                     msg.date = Math.min(msg.date, (int) (storyPushMessages.get(i).date / 1000L));
@@ -4241,7 +4259,8 @@ public class NotificationsController extends BaseController implements Notificat
                 ArrayList<String> names = new ArrayList<>();
                 ArrayList<Object> avatars = new ArrayList<>();
                 parseStoryPushes(names, avatars);
-                if (SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_AVERAGE) {
+                // AyuGram
+                if (!hidden && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_AVERAGE) {
                     largeBitmap = loadMultipleAvatars(avatars);
                 }
                 String name;
@@ -4341,7 +4360,8 @@ public class NotificationsController extends BaseController implements Notificat
             } else {
                 chatName = UserObject.getUserName(user);
             }
-            boolean passcode = AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter;
+            // AyuGram
+            boolean passcode = isNotificationContentHidden();
             final boolean allowSummary = !"samsung".equalsIgnoreCase(Build.MANUFACTURER);
             if (DialogObject.isEncryptedDialog(dialog_id) || allowSummary && pushDialogs.size() > 1 || passcode) {
                 if (passcode) {
@@ -4655,7 +4675,8 @@ public class NotificationsController extends BaseController implements Notificat
                         intent.putExtra("userId", userId);
                     }
                 }
-                if (AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter) {
+                // AyuGram
+                if (isNotificationContentHidden()) {
                     photoPath = null;
                 } else {
                     if (pushDialogs.size() == 1 && Build.VERSION.SDK_INT < 28) {
@@ -4681,7 +4702,8 @@ public class NotificationsController extends BaseController implements Notificat
             mBuilder.setContentTitle(name)
                     .setSmallIcon(R.drawable.notification)
                     .setAutoCancel(true)
-                    .setNumber(total_unread_count)
+                    // AyuGram
+                    .setNumber(AyuConfig.getSettings().getHideNotificationBadge() ? 0 : total_unread_count)
                     .setContentIntent(contentIntent)
                     .setGroup(notificationGroup)
                     .setGroupSummary(true)
@@ -4693,7 +4715,8 @@ public class NotificationsController extends BaseController implements Notificat
             Uri sound = null;
 
             mBuilder.setCategory(NotificationCompat.CATEGORY_MESSAGE);
-            if (chat == null && user != null && user.phone != null && user.phone.length() > 0) {
+            // AyuGram
+            if (!passcode && chat == null && user != null && user.phone != null && user.phone.length() > 0) {
                 mBuilder.addPerson("tel:+" + user.phone);
             }
 
@@ -4819,7 +4842,8 @@ public class NotificationsController extends BaseController implements Notificat
             }
 
             boolean hasCallback = false;
-            if (!AndroidUtilities.needShowPasscode() && !SharedConfig.isWaitingForPasscodeEnter && lastMessageObject.getDialogId() == 777000) {
+            // AyuGram
+            if (!isNotificationContentHidden() && lastMessageObject.getDialogId() == 777000) {
                 if (lastMessageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
                     final TLRPC.TL_replyInlineMarkup replyInlineMarkup = (TLRPC.TL_replyInlineMarkup) lastMessageObject.messageOwner.reply_markup;
                     ArrayList<TL_keyboard.KeyboardInlineButtonRow> rows = replyInlineMarkup.rows;
@@ -5009,7 +5033,8 @@ public class NotificationsController extends BaseController implements Notificat
         }
 
         long selfUserId = getUserConfig().getClientUserId();
-        boolean waitingForPasscode = AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter;
+        // AyuGram
+        boolean waitingForPasscode = isNotificationContentHidden();
         boolean passcode = SharedConfig.passcodeHash.length() > 0;
         FileLog.d("showExtraNotifications: passcode="+passcode+" waitingForPasscode=" + waitingForPasscode + " selfUserId=" + selfUserId + " useSummaryNotification=" + useSummaryNotification);
 
@@ -5327,7 +5352,8 @@ public class NotificationsController extends BaseController implements Notificat
                 ArrayList<Object> avatars = new ArrayList<>();
                 Pair<Integer, Boolean> pair = parseStoryPushes(names, avatars);
                 int storiesCount = pair.first;
-                boolean hidden = pair.second;
+                // AyuGram
+                boolean hidden = pair.second || waitingForPasscode;
                 if (hidden) {
                     text.append(LocaleController.formatPluralString("StoryNotificationHidden", storiesCount));
                 } else if (names.isEmpty()) {
@@ -5370,7 +5396,8 @@ public class NotificationsController extends BaseController implements Notificat
                     String message = getShortStringForMessage(messageObject, senderName, preview);
                     if (dialogId == UserObject.OAUTH) {
                         senderName[0] = LocaleController.getString(R.string.BotAuthNotificationTitle);
-                    } else if (dialogId == UserObject.VERIFY && messageObject.getForwardedFromId() != null) {
+                    } else if (!waitingForPasscode && dialogId == UserObject.VERIFY && messageObject.getForwardedFromId() != null) {
+                        // AyuGram
                         senderName[0] = getMessagesController().getPeerName(messageObject.getForwardedFromId());
                     } else if (dialogId == selfUserId) {
                         senderName[0] = name;
@@ -5685,7 +5712,8 @@ public class NotificationsController extends BaseController implements Notificat
                     .setSmallIcon(R.drawable.notification)
                     .setContentText(text.toString())
                     .setAutoCancel(true)
-                    .setNumber(dialogKey.story ? storyPushMessages.size() : messageObjects.size())
+                    // AyuGram
+                    .setNumber(AyuConfig.getSettings().getHideNotificationBadge() ? 0 : (dialogKey.story ? storyPushMessages.size() : messageObjects.size()))
                     .setColor(0xff11acfa)
                     .setGroupSummary(false)
                     .setWhen(date)
@@ -5720,7 +5748,8 @@ public class NotificationsController extends BaseController implements Notificat
 
             TL_keyboard.KeyboardInlineButton copybutton = null;
             TL_keyboard.TL_inlineButtonTypeCopy copyButtonType = null;
-            if (lastMessageObject != null && lastMessageObject.messageOwner != null && lastMessageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
+            // AyuGram
+            if (!waitingForPasscode && lastMessageObject != null && lastMessageObject.messageOwner != null && lastMessageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
                 TLRPC.TL_replyInlineMarkup reply_markup = (TLRPC.TL_replyInlineMarkup) lastMessageObject.messageOwner.reply_markup;
                 for (int i = 0; i < reply_markup.rows.size(); ++i) {
                     for (int j = 0; j < reply_markup.rows.get(i).buttons.size(); ++j) {
@@ -5763,7 +5792,8 @@ public class NotificationsController extends BaseController implements Notificat
                 builder.setLargeIcon(avatarBitmap);
             }
 
-            if (!AndroidUtilities.needShowPasscode(false) && !SharedConfig.isWaitingForPasscodeEnter) {
+            // AyuGram
+            if (!isNotificationContentHidden()) {
                 if (rows != null) {
                     for (int r = 0, rc = rows.size(); r < rc; r++) {
                         TL_keyboard.KeyboardInlineButtonRow row = rows.get(r);
@@ -5785,7 +5815,8 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
 
-            if (chat == null && user != null && user.phone != null && user.phone.length() > 0) {
+            // AyuGram
+            if (!waitingForPasscode && chat == null && user != null && user.phone != null && user.phone.length() > 0) {
                 builder.addPerson("tel:+" + user.phone);
             }
 
@@ -5860,7 +5891,8 @@ public class NotificationsController extends BaseController implements Notificat
 
     private Pair<Integer, Boolean> parseStoryPushes(ArrayList<String> names, ArrayList<Object> avatars) {
         int storiesCount = 0;
-        boolean hidden = false;
+        // AyuGram
+        boolean hidden = isNotificationContentHidden();
         final int count = Math.min(3, storyPushMessages.size());
         for (int i = 0; i < count; ++i) {
             StoryNotification notification = storyPushMessages.get(i);
@@ -5908,6 +5940,8 @@ public class NotificationsController extends BaseController implements Notificat
             }
         }
         if (hidden) {
+            // AyuGram
+            names.clear();
             avatars.clear();
         }
         return new Pair<>(storiesCount, hidden);

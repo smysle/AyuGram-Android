@@ -62,6 +62,9 @@ import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.HashSet;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
+
 public class ActionIntroActivity extends BaseFragment implements LocationController.LocationFetchCallback {
 
     private RLottieImageView imageView;
@@ -618,7 +621,12 @@ public class ActionIntroActivity extends BaseFragment implements LocationControl
                     user = userConfig.getCurrentUser();
                 }
                 if (user != null) {
-                    subtitleTextView.setText(LocaleController.formatString("PhoneNumberKeepButton", R.string.PhoneNumberKeepButton, PhoneFormat.getInstance().format("+" + user.phone)));
+                    // AyuGram
+                    final String formattedPhone = PhoneFormat.getInstance().format("+" + user.phone);
+                    final String displayPhone = AyuConfig.getSettings().getStreamerMode()
+                            ? AyuPolishPolicy.maskPhoneNumber(formattedPhone)
+                            : formattedPhone;
+                    subtitleTextView.setText(LocaleController.formatString("PhoneNumberKeepButton", R.string.PhoneNumberKeepButton, displayPhone));
                 }
                 subtitleTextView.setOnClickListener(v -> getParentLayout().closeLastFragment(true));
                 titleTextView.setText(LocaleController.getString(R.string.PhoneNumberChange2));

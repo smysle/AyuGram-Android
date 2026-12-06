@@ -93,6 +93,8 @@ import java.util.Collections;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 
+import one.ayugram.AyuConfig;
+
 public class MainTabsActivity extends ViewPagerActivity implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
 
     public static final int TABS_COUNT = 4;
@@ -470,6 +472,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             return;
         }
 
+        // AyuGram
+        if (AyuConfig.getSettings().getHideNotificationCounters()) {
+            tabs[INDEX_CHATS].setCounter(null, false, animated);
+            return;
+        }
+
         final int unreadCount = MessagesStorage.getInstance(currentAccount).getMainUnreadCount();
         if (unreadCount > 0) {
             final String unreadCountFmt = LocaleController.formatNumber(unreadCount, ',');
@@ -534,9 +542,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             if (!folder.isDefault()) {
                 title = MessageObject.replaceAnimatedEmoji(title, folder.entities, folderItem.getTextView().getPaint().getFontMetricsInt());
             }
-            final int unreadCount = folder.isDefault()
-                    ? MessagesStorage.getInstance(currentAccount).getMainUnreadCount()
-                    : folder.unreadCount;
+            // AyuGram
+            final int unreadCount = AyuConfig.getSettings().getHideNotificationCounters()
+                    ? 0
+                    : (folder.isDefault()
+                            ? MessagesStorage.getInstance(currentAccount).getMainUnreadCount()
+                            : folder.unreadCount);
             if (unreadCount > 0) {
                 final SpannableStringBuilder titleWithCounter = new SpannableStringBuilder(title);
                 final int counterStart = titleWithCounter.length();
@@ -1076,6 +1087,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             checkContactsTabBadge();
         } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled) {
             checkOptionalTabs(); // news_feed changed (or Premium, for "premium"), or the user's Calls tab
+        } else if (id == NotificationCenter.ayuAppearanceSettingsChanged) {
+            // AyuGram
+            checkUnreadCount(false);
         }
     }
 
@@ -1180,7 +1194,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.callTabsVisibleToggled)
             .addGlobal(NotificationCenter.appUpdateAvailable)
             .addGlobal(NotificationCenter.appUpdateLoading)
-            .addGlobal(NotificationCenter.needSetDayNightTheme);
+            .addGlobal(NotificationCenter.needSetDayNightTheme)
+            // AyuGram
+            .addGlobal(NotificationCenter.ayuAppearanceSettingsChanged);
 
         // newsTabShown and callsTabShown are set in the constructor (Chats may already be placed); a change since then
         // goes through checkOptionalTabs(), which moves the pages with them

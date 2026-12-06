@@ -155,6 +155,8 @@ import org.telegram.messenger.LanguageDetector;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 // AyuGram
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
 import one.ayugram.filters.AyuFilterController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
@@ -675,6 +677,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int infoHeaderRowEmpty;
     private int infoEndRowEmpty;
     private int phoneRow;
+    // AyuGram
+    private int peerIdRow;
     private int noteRow;
     private int locationRow;
     private int userInfoRow;
@@ -2254,6 +2258,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().addWeakObserver(this, NotificationCenter.profileMusicUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updatedChatRanks);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
+        // AyuGram
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.ayuStreamerModeChanged);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.ayuAppearanceSettingsChanged);
         updateRowsIds();
         if (listAdapter != null) {
             listAdapter.notifyDataSetChanged();
@@ -2403,6 +2410,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().removeObserver(this, NotificationCenter.profileMusicUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatRanks);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
+        // AyuGram
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuStreamerModeChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuAppearanceSettingsChanged);
         if (avatarsViewPager != null) {
             avatarsViewPager.onDestroy();
         }
@@ -4578,6 +4588,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else if (position == bioRow) {
                 presentFragment(new UserInfoActivity());
             } else if (position == numberRow) {
+                // AyuGram
+                if (AyuConfig.getSettings().getStreamerMode()) {
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.AyuStreamerPhoneHidden)).show();
+                    return;
+                }
                 presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
             } else if (position == setAvatarRow) {
                 onWriteButtonClick();
@@ -7572,7 +7587,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return true;
         } else if (position == noteRow) {
 
+        } else if (position == peerIdRow) {
+            // AyuGram
+            final String idText = getFormattedAyuPeerId();
+            if (!TextUtils.isEmpty(idText) && AndroidUtilities.addToClipboard(idText)) {
+                BulletinFactory.of(this).createCopyBulletin(LocaleController.getString(R.string.AyuPeerIdCopied), resourcesProvider).show();
+            }
+            return true;
         } else if (position == phoneRow || position == numberRow) {
+            // AyuGram
+            if (AyuConfig.getSettings().getStreamerMode()) {
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.AyuStreamerPhoneHidden)).show();
+                return true;
+            }
             if (editRow(view, position)) return true;
 
             final TLRPC.User user = getMessagesController().getUser(userId);
@@ -9340,6 +9367,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     public void didReceivedNotification(int id, int account, final Object... args) {
         if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
             checkCanSendStoryForPosting();
+        } else if (id == NotificationCenter.ayuStreamerModeChanged || id == NotificationCenter.ayuAppearanceSettingsChanged) {
+            // AyuGram
+            updateRowsIds();
+            if (listAdapter != null) {
+                listAdapter.notifyDataSetChanged();
+            }
         } else if (id == NotificationCenter.updateInterfaces) {
             int mask = (Integer) args[0];
             boolean infoChanged = (mask & MessagesController.UPDATE_MASK_AVATAR) != 0 || (mask & MessagesController.UPDATE_MASK_NAME) != 0 || (mask & MessagesController.UPDATE_MASK_STATUS) != 0 || (mask & MessagesController.UPDATE_MASK_EMOJI_STATUS) != 0;
@@ -10954,6 +10987,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         infoHeaderRowEmpty = -1;
         infoEndRowEmpty = -1;
         phoneRow = -1;
+        // AyuGram
+        peerIdRow = -1;
         noteRow = -1;
         userInfoRow = -1;
         locationRow = -1;
@@ -11169,6 +11204,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         noteRow = rowCount++;
                     }
                 }
+                // AyuGram
+                if (AyuConfig.getSettings().getShowPeerId() != AyuPolishPolicy.PEER_ID_HIDDEN && userId != 0) {
+                    peerIdRow = rowCount++;
+                }
                 if (actionsView == null && userId != getUserConfig().getClientUserId()) {
                     notificationsRow = rowCount++;
                 }
@@ -11284,6 +11323,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
             }
             usernameRow = rowCount++;
+            // AyuGram
+            if (AyuConfig.getSettings().getShowPeerId() != AyuPolishPolicy.PEER_ID_HIDDEN && topicId > 0) {
+                peerIdRow = rowCount++;
+            }
             if (actionsView == null) {
                 notificationsSimpleRow = rowCount++;
             }
@@ -11295,7 +11338,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 sharedMediaRow = rowCount++;
             }
         } else if (chatId != 0) {
-            if (chatInfo != null && (!TextUtils.isEmpty(chatInfo.about) || chatInfo.location instanceof TLRPC.TL_channelLocation) || ChatObject.isPublic(currentChat)) {
+            // AyuGram
+            if (chatInfo != null && (!TextUtils.isEmpty(chatInfo.about) || chatInfo.location instanceof TLRPC.TL_channelLocation) || ChatObject.isPublic(currentChat) || AyuConfig.getSettings().getShowPeerId() != AyuPolishPolicy.PEER_ID_HIDDEN) {
                 if (emptyRow < 0 && emptyRow2 < 0) {
                     if (hasMusic || hasBalance || peerColor != null || actionsView == null) {
                         emptyRow2 = rowCount++;
@@ -11317,6 +11361,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 if (ChatObject.isPublic(currentChat)) {
                     usernameRow = rowCount++;
+                }
+                // AyuGram
+                if (AyuConfig.getSettings().getShowPeerId() != AyuPolishPolicy.PEER_ID_HIDDEN) {
+                    peerIdRow = rowCount++;
                 }
             }
             if (emptyRow < 0 && emptyRow2 < 0) {
@@ -13601,6 +13649,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         @Override
                         protected void onNoClick(int type) {
                             if (type == SettingsSuggestionCell.TYPE_PHONE) {
+                                // AyuGram
+                                if (AyuConfig.getSettings().getStreamerMode()) {
+                                    BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.AyuStreamerPhoneHidden)).show();
+                                    return;
+                                }
                                 presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
                             } else {
                                 presentFragment(new TwoStepVerificationSetupActivity(TwoStepVerificationSetupActivity.TYPE_VERIFY, null));
@@ -13763,7 +13816,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             phoneNumber = null;
                         }
                         isFragmentPhoneNumber = phoneNumber != null && phoneNumber.matches("888\\d{8}");
+                        // AyuGram
+                        if (phoneNumber != null && AyuConfig.getSettings().getStreamerMode()) {
+                            text = AyuPolishPolicy.maskPhoneNumber(text);
+                        }
                         detailCell.setTextAndValue(text, LocaleController.getString(isFragmentPhoneNumber ? R.string.AnonymousNumber : R.string.PhoneMobile), false);
+                    } else if (position == peerIdRow) {
+                        // AyuGram
+                        detailCell.setTextAndValue(getFormattedAyuPeerId(), LocaleController.getString(R.string.AyuPeerId), false);
                     } else if (position == noteRow) {
                         final TLRPC.UserFull userInfo = getMessagesController().getUserFull(userId);
                         if (userInfo == null) return;
@@ -13851,6 +13911,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         String value;
                         if (user != null && user.phone != null && user.phone.length() != 0) {
                             value = PhoneFormat.getInstance().format("+" + user.phone);
+                            // AyuGram
+                            if (AyuConfig.getSettings().getStreamerMode()) {
+                                value = AyuPolishPolicy.maskPhoneNumber(value);
+                            }
                         } else {
                             value = LocaleController.getString(R.string.NumberUnknown);
                         }
@@ -14612,7 +14676,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (position == infoHeaderRow || position == membersHeaderRow || position == settingsSectionRow2 ||
                     position == numberSectionRow || position == helpHeaderRow || position == debugHeaderRow || position == botPermissionsHeader) {
                 return VIEW_TYPE_HEADER;
-            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow) {
+            // AyuGram
+            } else if (position == phoneRow || position == peerIdRow || position == locationRow || position == numberRow || position == birthdayRow) {
                 return VIEW_TYPE_TEXT_DETAIL;
             } else if (position == usernameRow || position == setUsernameRow) {
                 return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
@@ -15981,6 +16046,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             put(++pointer, infoHeaderRowEmpty, sparseIntArray);
             put(++pointer, infoEndRowEmpty, sparseIntArray);
             put(++pointer, phoneRow, sparseIntArray);
+            // AyuGram
+            put(++pointer, peerIdRow, sparseIntArray);
             put(++pointer, noteRow, sparseIntArray);
             put(++pointer, locationRow, sparseIntArray);
             put(++pointer, userInfoRow, sparseIntArray);
@@ -16062,6 +16129,25 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             color = getThemedColor(Theme.key_actionBarDefault);
         }
         return ColorUtils.calculateLuminance(color) > 0.7f;
+    }
+
+    // AyuGram
+    private String getFormattedAyuPeerId() {
+        final int mode = AyuConfig.getSettings().getShowPeerId();
+        if (mode == AyuPolishPolicy.PEER_ID_HIDDEN) {
+            return "";
+        }
+        if (isTopic && topicId > 0) {
+            return AyuPolishPolicy.formatTopicId(mode, topicId);
+        }
+        if (userId != 0) {
+            return AyuPolishPolicy.formatPeerId(mode, userId, true, false);
+        }
+        if (chatId != 0) {
+            TLRPC.Chat chat = currentChat != null ? currentChat : getMessagesController().getChat(chatId);
+            return AyuPolishPolicy.formatPeerId(mode, chatId, false, ChatObject.isChannel(chat));
+        }
+        return "";
     }
 
     public String getLink(String username, int topicId) {
@@ -16584,6 +16670,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             copyButton = getString(R.string.ProfileCopyUsername);
             copiedText = getString(R.string.UsernameCopied);
         } else if (position == phoneRow) {
+            // AyuGram
+            if (AyuConfig.getSettings().getStreamerMode()) {
+                return true;
+            }
             textToCopy = user.phone;
             copiedText = getString(R.string.PhoneCopied);
         } else if (position == birthdayRow) {

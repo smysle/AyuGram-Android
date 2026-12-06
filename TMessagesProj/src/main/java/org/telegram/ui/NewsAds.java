@@ -17,6 +17,8 @@ import org.telegram.tgnet.tl.TL_feed;
 
 import java.util.ArrayList;
 
+import one.ayugram.AyuConfig;
+
 public class NewsAds {
 
     /**
@@ -115,6 +117,10 @@ public class NewsAds {
 
         /** Asks for more ads, unless some wait, a request runs or the server had none this session. */
         public void load(int classGuid, Runnable onLoaded) {
+            // AyuGram
+            if (AyuConfig.getSettings().getDisableAds()) {
+                return;
+            }
             if (loading || exhausted || !pending.isEmpty()) return;
             loading = true;
             TL_feed.TL_feed_getSponsoredMessages req = new TL_feed.TL_feed_getSponsoredMessages();

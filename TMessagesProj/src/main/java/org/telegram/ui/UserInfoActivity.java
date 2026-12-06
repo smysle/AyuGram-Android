@@ -64,6 +64,9 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Objects;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
+
 public class UserInfoActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
 
     private EditTextCell firstNameEdit;
@@ -92,6 +95,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         getNotificationCenter().addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updatedChatbot);
+        // AyuGram
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuStreamerModeChanged);
         getContactsController().loadPrivacySettings();
         BusinessChatbotController.getInstance(currentAccount).load(null);
         return super.onFragmentCreate();
@@ -103,6 +108,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         getNotificationCenter().removeObserver(this, NotificationCenter.privacyRulesUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatbot);
+        // AyuGram
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuStreamerModeChanged);
         super.onFragmentDestroy();
         if (!wasSaved) {
             processDone(false);
@@ -357,7 +364,12 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         items.add(UItem.asHeader(getString(R.string.EditAccountInfoHeader)));
         if (user != null) {
             numberRow = items.size();
-            items.add(SettingsActivity.SettingCell.Factory.of(INFO_PHONE, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_calls, PhoneFormat.getInstance().format("+" + user.phone), getString(R.string.TapToChangePhone)));
+            // AyuGram
+            final String formattedPhone = PhoneFormat.getInstance().format("+" + user.phone);
+            final String displayPhone = AyuConfig.getSettings().getStreamerMode()
+                    ? AyuPolishPolicy.maskPhoneNumber(formattedPhone)
+                    : formattedPhone;
+            items.add(SettingsActivity.SettingCell.Factory.of(INFO_PHONE, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_calls, displayPhone, getString(R.string.TapToChangePhone)));
         }
         usernameRow = items.size();
         if (UserObject.getPublicUsername(user) != null) {
@@ -546,6 +558,11 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         } else if (item.id == BUTTON_AI) {
             presentFragment(new ChatbotsActivity());
         } else if (item.id == INFO_PHONE) {
+            // AyuGram
+            if (AyuConfig.getSettings().getStreamerMode()) {
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.info, getString(R.string.AyuStreamerPhoneHidden)).show();
+                return;
+            }
             presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
         } else if (item.id == INFO_USERNAME) {
             presentFragment(new ChangeUsernameActivity());
@@ -563,7 +580,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.userInfoDidLoad) {
             setValue();
-        } else if (id == NotificationCenter.updateInterfaces) {
+        } else if (id == NotificationCenter.updateInterfaces || id == NotificationCenter.ayuStreamerModeChanged) {
+            // AyuGram
             if (listView != null) {
                 listView.adapter.update(true);
             }

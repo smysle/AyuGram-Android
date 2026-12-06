@@ -397,6 +397,8 @@ public class NotificationCenter {
     public static final int ayuGhostModeChanged = totalEvents++;
     public static final int ayuFiltersUpdated = totalEvents++;
     public static final int ayuTranslationSettingsChanged = totalEvents++;
+    public static final int ayuStreamerModeChanged = totalEvents++;
+    public static final int ayuAppearanceSettingsChanged = totalEvents++;
 
     public static boolean alreadyLogged;
 

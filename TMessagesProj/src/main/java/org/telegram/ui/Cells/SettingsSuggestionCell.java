@@ -25,6 +25,9 @@ import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.URLSpanNoUnderline;
 
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
+
 public class SettingsSuggestionCell extends LinearLayout {
 
     public final static int TYPE_PHONE = 0;
@@ -94,7 +97,12 @@ public class SettingsSuggestionCell extends LinearLayout {
         currentType = type;
         if (type == TYPE_PHONE) {
             final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(UserConfig.getInstance(currentAccount).clientUserId);
-            textView.setText(LocaleController.formatString(R.string.CheckPhoneNumber, PhoneFormat.getInstance().format("+" + user.phone)));
+            // AyuGram
+            final String formattedPhone = user != null ? PhoneFormat.getInstance().format("+" + user.phone) : "";
+            final String displayPhone = AyuConfig.getSettings().getStreamerMode()
+                    ? AyuPolishPolicy.maskPhoneNumber(formattedPhone)
+                    : formattedPhone;
+            textView.setText(LocaleController.formatString(R.string.CheckPhoneNumber, displayPhone));
             String text = LocaleController.getString(R.string.CheckPhoneNumberInfo);
             SpannableStringBuilder builder = new SpannableStringBuilder(text);
             int index1 = text.indexOf("**");

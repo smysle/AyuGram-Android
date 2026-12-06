@@ -97,6 +97,8 @@ import com.google.firebase.appindexing.FirebaseUserActions;
 import com.google.firebase.appindexing.builders.AssistActionBuilder;
 
 import org.telegram.PhoneFormat.PhoneFormat;
+
+import one.ayugram.AyuConfig;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -450,7 +452,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         getWindow().setBackgroundDrawable(new ActivityWindowEmptyBackgroundDrawable());
         getWindow().setFormat(PixelFormat.OPAQUE);
 
-        flagSecureReason = new FlagSecureReason(getWindow(), () -> SharedConfig.passcodeHash.length() > 0 && !SharedConfig.allowScreenCapture);
+        // AyuGram
+        flagSecureReason = new FlagSecureReason(getWindow(), () -> (SharedConfig.passcodeHash.length() > 0 && !SharedConfig.allowScreenCapture) || AyuConfig.getSettings().getStreamerMode());
         flagSecureReason.attach();
 
         super.onCreate(savedInstanceState);
@@ -560,6 +563,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.needCheckSystemBarColors)
             .add(NotificationCenter.closeOtherAppActivities)
             .add(NotificationCenter.didSetPasscode)
+            // AyuGram
+            .add(NotificationCenter.ayuStreamerModeChanged)
             .add(NotificationCenter.didSetNewWallpapper)
             .add(NotificationCenter.screenStateChanged)
             .add(NotificationCenter.showBulletin)
@@ -7574,8 +7579,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             if (backgroundTablet != null) {
                 backgroundTablet.setBackgroundImage(Theme.getCachedWallpaper(), Theme.isWallpaperMotion());
             }
-        } else if (id == NotificationCenter.didSetPasscode) {
-            flagSecureReason.invalidate();
+        } else if (id == NotificationCenter.didSetPasscode || id == NotificationCenter.ayuStreamerModeChanged) {
+            // AyuGram
+            if (flagSecureReason != null) {
+                flagSecureReason.invalidate();
+            }
         } else if (id == NotificationCenter.reloadInterface) {
             boolean last = mainFragmentsStack.size() > 1 && mainFragmentsStack.get(mainFragmentsStack.size() - 1) instanceof ProfileActivity;
             if (last) {
