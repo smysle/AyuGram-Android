@@ -118,6 +118,9 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.AlertDialogDecor;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.translator.AyuTranslateBridge;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -1784,16 +1787,35 @@ public class AlertsCreator {
     }
 
     public static void showOpenUrlAlert(Context context, String url, boolean punycode, boolean tryTelegraph, boolean ask, boolean forceNotInternalForApps, long inlineReturn, Browser.Progress progress, @Nullable TLRPC.WebPage webPage, Theme.ResourcesProvider resourcesProvider) {
-        if (!AndroidUtilities.isContextSafe(context)) return;
-        final String scheme = url == null ? null : Uri.parse(url).getScheme();
-        if (Browser.isInternalUrl(url, null) || !ask || "mailto".equalsIgnoreCase(scheme)) {
-            Browser.openUrl(context, Uri.parse(url), inlineReturn == 0, tryTelegraph, forceNotInternalForApps && checkInternalBotApp(url), progress, null, false, true, false);
+        if (!AndroidUtilities.isContextSafe(context) || url == null) return;
+        // AyuGram
+        final String normalizedUrl = Browser.normalizeSchemelessWebUrl(url);
+        if (normalizedUrl != null) {
+            url = normalizedUrl;
+        }
+        final Uri parsedUri = Uri.parse(url);
+        final boolean isInternal = Browser.isInternalUri(parsedUri, null);
+        if (Browser.isBlockedUnsafeExternalUrl(parsedUri, isInternal)) {
+            return;
+        }
+        final String scheme = parsedUri.getScheme();
+        final boolean isWebScheme = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+        if (!isInternal && isWebScheme) {
+            final String stripped = AyuTranslateBridge.stripTrackingIfEnabled(url);
+            if (stripped != null) {
+                url = stripped;
+            }
+        }
+        final String resolvedUrl = url;
+        final boolean ayuSkipWarning = isWebScheme && AyuConfig.getSettings().getDisableOpenLinkWarning();
+        if (isInternal || !ask || "mailto".equalsIgnoreCase(scheme) || ayuSkipWarning) {
+            Browser.openUrl(context, Uri.parse(resolvedUrl), inlineReturn == 0, tryTelegraph, forceNotInternalForApps && checkInternalBotApp(resolvedUrl), progress, null, false, true, false);
             return;
         }
 
-        final String urlFinal = Browser.formatUrlForDisplay(url, punycode);
+        final String urlFinal = Browser.formatUrlForDisplay(resolvedUrl, punycode);
 
-        final Runnable open = () -> Browser.openUrl(context, Uri.parse(url), inlineReturn == 0, tryTelegraph, progress);
+        final Runnable open = () -> Browser.openUrl(context, Uri.parse(resolvedUrl), inlineReturn == 0, tryTelegraph, progress);
         final AlertDialog[] dialog = new AlertDialog[1];
 
         final AlertDialog.Builder builder = new AlertDialog.Builder(context, resourcesProvider);

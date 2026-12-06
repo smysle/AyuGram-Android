@@ -110,6 +110,8 @@ import org.telegram.ui.community.CommunityUtils;
 import org.telegram.ui.web.BotWebViewContainer;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 
+import one.ayugram.translator.AyuTranslateBridge;
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.StringReader;
@@ -3825,6 +3827,44 @@ public class MessageObject {
 
     public boolean translated = false;
     public boolean summarized = false;
+    // AyuGram
+    private boolean ayuKeptOriginal = false;
+    private boolean ayuCaptionKeptOriginal = false;
+    private TLRPC.TL_textWithEntities ayuCachedEffectiveTranslation;
+    private TLRPC.TL_textWithEntities ayuCachedTranslationSource;
+    private String ayuCachedOriginalMessage;
+
+    // AyuGram
+    private TLRPC.TL_textWithEntities getEffectiveTranslatedText(boolean includeOriginal) {
+        if (messageOwner == null) {
+            return null;
+        }
+        final TLRPC.TL_textWithEntities base = messageOwner.translatedText;
+        if (
+            !includeOriginal ||
+            !translated ||
+            summarized ||
+            base == null ||
+            TextUtils.isEmpty(base.text) ||
+            TextUtils.isEmpty(messageOwner.message) ||
+            TextUtils.equals(messageOwner.message, base.text)
+        ) {
+            return base;
+        }
+        if (
+            ayuCachedEffectiveTranslation != null &&
+            ayuCachedTranslationSource == base &&
+            TextUtils.equals(ayuCachedOriginalMessage, messageOwner.message)
+        ) {
+            return ayuCachedEffectiveTranslation;
+        }
+        final TLRPC.TL_textWithEntities combined = AyuTranslateBridge.buildCombinedOriginalAndTranslation(messageOwner.message, messageOwner.entities, base);
+        ayuCachedTranslationSource = base;
+        ayuCachedOriginalMessage = messageOwner.message;
+        ayuCachedEffectiveTranslation = combined;
+        return combined;
+    }
+
     public boolean updateTranslation(boolean force) {
         boolean replyUpdated = replyMessageObject != null && replyMessageObject != this && replyMessageObject.updateTranslation(force);
         TranslateController translateController = MessagesController.getInstance(currentAccount).getTranslateController();
@@ -3846,6 +3886,7 @@ public class MessageObject {
             }
             summarized = true;
             translated = true;
+            ayuKeptOriginal = false; // AyuGram
             applyNewText(summarizeTranslatedText.text);
             generateCaption();
             return replyUpdated || true;
@@ -3860,6 +3901,7 @@ public class MessageObject {
             }
             summarized = true;
             translated = false;
+            ayuKeptOriginal = false; // AyuGram
             applyNewText(summarizedText.text);
             generateCaption();
             return replyUpdated || true;
@@ -3871,21 +3913,26 @@ public class MessageObject {
             (translatedText != null || messageOwner.translatedPoll != null || messageOwner.translatedRichMessage != null) &&
             TextUtils.equals(translateController.getDialogTranslateTo(getDialogId()), messageOwner.translatedToLanguage)
         ) {
-            if (translated && !summarized) {
+            // AyuGram
+            final boolean wantKeepOriginal = !messageOwner.voiceTranscriptionOpen && AyuTranslateBridge.isKeepOriginalEnabled();
+            if (translated && !summarized && ayuKeptOriginal == wantKeepOriginal) {
                 return replyUpdated || false;
             }
             translated = true;
             summarized = false;
+            ayuKeptOriginal = wantKeepOriginal;
             if (type == TYPE_ARTICLE) {
                 generateLayout(null);
             } else if (translatedText != null) {
-                applyNewText(translatedText.text);
+                final TLRPC.TL_textWithEntities effectiveTranslated = messageOwner.voiceTranscriptionOpen ? translatedText : getEffectiveTranslatedText(ayuKeptOriginal);
+                applyNewText(effectiveTranslated != null ? effectiveTranslated.text : translatedText.text);
                 generateCaption();
             }
             return replyUpdated || true;
         } else if (messageOwner != null && (force || translated || summarized)) {
             translated = false;
             summarized = false;
+            ayuKeptOriginal = false; // AyuGram
             if (type == TYPE_ARTICLE) {
                 generateLayout(null);
             } else {
@@ -3912,6 +3959,7 @@ public class MessageObject {
             final boolean wasTranslated = translated || summarized;
             translated = false;
             summarized = false;
+            ayuKeptOriginal = false; // AyuGram
             applyNewText(messageOwner.message);
             if (wasTranslated) {
                 updateTranslation(false);
@@ -3948,6 +3996,7 @@ public class MessageObject {
     public void applyNewText() {
         translated = false;
         summarized = false;
+        ayuKeptOriginal = false; // AyuGram
         applyNewText(messageOwner.message);
     }
 
@@ -7884,10 +7933,13 @@ public class MessageObject {
     public void generateCaption() {
         if (isRoundVideo()) return;
         final boolean hideLinks = shouldHideLinks();
+        // AyuGram: stay consistent with ayuKeptOriginal so caption text and getEntities() never diverge
+        final boolean wantKeepOriginal = ayuKeptOriginal;
         if (caption != null &&
             (translated && (messageOwner.translatedText != null || summarized && messageOwner.translatedSummaryText != null)) == captionTranslated &&
             summarized == captionSummarized &&
-            hideLinks == captionLinksHidden
+            hideLinks == captionLinksHidden &&
+            (!captionTranslated || captionSummarized || ayuCaptionKeptOriginal == wantKeepOriginal)
         ) {
             return;
         }
@@ -7910,21 +7962,32 @@ public class MessageObject {
         if (messageOwner.translatedSummaryText != null && summarized && translated) {
             captionSummarized = true;
             captionTranslated = true;
+            ayuCaptionKeptOriginal = false; // AyuGram
             text = messageOwner.translatedSummaryText.text;
             entities = messageOwner.translatedSummaryText.entities;
         } else if (messageOwner.summaryText != null && summarized) {
             captionSummarized = true;
             captionTranslated = false;
+            ayuCaptionKeptOriginal = false; // AyuGram
             text = messageOwner.summaryText.text;
             entities = messageOwner.summaryText.entities;
         } else if (messageOwner.translatedText != null && translated) {
             captionSummarized = false;
             captionTranslated = true;
-            text = messageOwner.translatedText.text;
-            entities = messageOwner.translatedText.entities;
+            // AyuGram
+            final TLRPC.TL_textWithEntities effective = getEffectiveTranslatedText(wantKeepOriginal);
+            ayuCaptionKeptOriginal = wantKeepOriginal;
+            if (effective != null) {
+                text = effective.text;
+                entities = effective.entities;
+            } else {
+                text = messageOwner.translatedText.text;
+                entities = messageOwner.translatedText.entities;
+            }
         } else {
             captionSummarized = false;
             captionTranslated = false;
+            ayuCaptionKeptOriginal = false; // AyuGram
         }
         if (!isMediaEmpty() && !(getMedia(messageOwner) instanceof TLRPC.TL_messageMediaGame) && !TextUtils.isEmpty(text)) {
             caption = Emoji.replaceEmoji(text, Theme.chat_msgTextPaint.getFontMetricsInt(), false);
@@ -7934,7 +7997,7 @@ public class MessageObject {
             if (messageOwner.send_state != MESSAGE_SEND_STATE_SENT) {
                 hasEntities = false;
             } else {
-                hasEntities = !entities.isEmpty();
+                hasEntities = entities != null && !entities.isEmpty();
             }
 
             boolean useManualParse = forceManualEntities || !hasEntities && (
@@ -8272,7 +8335,9 @@ public class MessageObject {
             if (messageOwner.voiceTranscriptionOpen) {
                 return messageOwner.translatedVoiceTranscription != null ? messageOwner.translatedVoiceTranscription.entities : null;
             } else {
-                return messageOwner.translatedText != null ? messageOwner.translatedText.entities : null;
+                // AyuGram
+                final TLRPC.TL_textWithEntities effective = getEffectiveTranslatedText(ayuKeptOriginal);
+                return effective != null ? effective.entities : null;
             }
         }
         return messageOwner.entities;

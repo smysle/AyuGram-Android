@@ -21,6 +21,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 
+import androidx.annotation.Nullable;
+
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -52,6 +54,9 @@ import org.telegram.ui.ActionBar.BottomSheetTabs;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.LaunchActivity;
+
+import one.ayugram.core.AyuUrlHygiene;
+import one.ayugram.translator.AyuTranslateBridge;
 
 import java.lang.ref.WeakReference;
 import java.net.IDN;
@@ -363,10 +368,159 @@ public class Browser {
         openUrl(context, uri, _allowCustom, tryTelegraph, forceNotInternalForApps, inCaseLoading, browser, allowIntent, allowInAppBrowser, forceRequest, false);
     }
 
+    // AyuGram: normalize schemeless web URLs (e.g. "example.com/path") to "https://" while leaving local paths/schemes untouched
+    @Nullable
+    public static String normalizeSchemelessWebUrl(@Nullable String rawUrl) {
+        if (rawUrl == null) {
+            return null;
+        }
+        final String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) {
+            return rawUrl;
+        }
+        final char firstChar = trimmed.charAt(0);
+        if (firstChar == '/' || firstChar == '\\' || firstChar == '.') {
+            return rawUrl;
+        }
+        int firstDelim = trimmed.length();
+        for (int i = 0; i < trimmed.length(); ++i) {
+            final char c = trimmed.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                firstDelim = i;
+                break;
+            }
+        }
+        final int colonIdx = trimmed.indexOf(':');
+        if (colonIdx >= 0 && colonIdx < firstDelim) {
+            return rawUrl;
+        }
+        final String hostPart = trimmed.substring(0, firstDelim);
+        final int dotIdx = hostPart.indexOf('.');
+        if (dotIdx <= 0 || dotIdx >= hostPart.length() - 1) {
+            return rawUrl;
+        }
+        for (int i = 0; i < hostPart.length(); ++i) {
+            final char c = hostPart.charAt(i);
+            if (c <= ' ' || c == '\\') {
+                return rawUrl;
+            }
+        }
+        return "https://" + trimmed;
+    }
+
+    // AyuGram
+    private static Uri normalizeSchemelessUri(Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        final String original = uri.toString();
+        final String normalized = normalizeSchemelessWebUrl(original);
+        if (normalized != null && !normalized.equals(original)) {
+            return Uri.parse(normalized);
+        }
+        return uri;
+    }
+
+    // AyuGram: hard-block unsafe external URLs including nested intent:// data/selector/browser_fallback_url
+    public static boolean isBlockedUnsafeExternalUrl(Uri uri, boolean internalUri) {
+        return isBlockedUnsafeExternalUrl(uri, internalUri, 0);
+    }
+
+    // AyuGram
+    private static boolean isBlockedUnsafeExternalUrl(Uri uri, boolean internalUri, int depth) {
+        if (internalUri || uri == null) {
+            return false;
+        }
+        if (depth > 3) {
+            return true;
+        }
+        final String urlStr = uri.toString();
+        if (AyuUrlHygiene.isUnsafeExternalUrl(urlStr)) {
+            return true;
+        }
+        if ("intent".equalsIgnoreCase(uri.getScheme())) {
+            try {
+                final Intent parsedIntent = Intent.parseUri(urlStr, Intent.URI_INTENT_SCHEME);
+                final Uri data = parsedIntent.getData();
+                if (data != null) {
+                    final Uri normalizedData = normalizeSchemelessUri(data);
+                    if (isBlockedUnsafeExternalUrl(normalizedData, isInternalUri(normalizedData, null), depth + 1)) {
+                        return true;
+                    }
+                }
+                final Intent selector = parsedIntent.getSelector();
+                if (selector != null) {
+                    final Uri selectorData = selector.getData();
+                    if (selectorData != null) {
+                        final Uri normalizedSelectorData = normalizeSchemelessUri(selectorData);
+                        if (isBlockedUnsafeExternalUrl(normalizedSelectorData, isInternalUri(normalizedSelectorData, null), depth + 1)) {
+                            return true;
+                        }
+                    }
+                }
+                final String fallbackUrl = parsedIntent.getStringExtra("browser_fallback_url");
+                if (!TextUtils.isEmpty(fallbackUrl)) {
+                    final String normalizedFallback = normalizeSchemelessWebUrl(fallbackUrl);
+                    final Uri fallbackUri = Uri.parse(normalizedFallback != null ? normalizedFallback : fallbackUrl);
+                    if (isBlockedUnsafeExternalUrl(fallbackUri, isInternalUri(fallbackUri, null), depth + 1)) {
+                        return true;
+                    }
+                }
+            } catch (Exception e) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // AyuGram
+    private static Uri sanitizeExternalUri(Uri uri, boolean internalUri, boolean keepWebAuthTokens) {
+        if (internalUri || keepWebAuthTokens || uri == null) {
+            return uri;
+        }
+        final String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return uri;
+        }
+        final String original = uri.toString();
+        final String stripped = AyuTranslateBridge.stripTrackingIfEnabled(original);
+        if (stripped != null && !stripped.equals(original)) {
+            return Uri.parse(stripped);
+        }
+        return uri;
+    }
+
+    // AyuGram: sanitize http/https data & browser_fallback_url inside parsed intent:// URIs
+    private static Intent sanitizeWebIntent(Intent intent, boolean keepWebAuthTokens) {
+        if (intent == null || keepWebAuthTokens) {
+            return intent;
+        }
+        final Uri data = intent.getData();
+        if (data != null) {
+            final Uri normalizedData = normalizeSchemelessUri(data);
+            final Uri sanitizedData = sanitizeExternalUri(normalizedData, isInternalUri(normalizedData, null), false);
+            if (!sanitizedData.equals(data)) {
+                intent.setData(sanitizedData);
+            }
+        }
+        final String fallbackUrl = intent.getStringExtra("browser_fallback_url");
+        if (!TextUtils.isEmpty(fallbackUrl)) {
+            final String normalizedFallback = normalizeSchemelessWebUrl(fallbackUrl);
+            final Uri fallbackUri = Uri.parse(normalizedFallback != null ? normalizedFallback : fallbackUrl);
+            final Uri sanitizedFallback = sanitizeExternalUri(fallbackUri, isInternalUri(fallbackUri, null), false);
+            if (!sanitizedFallback.toString().equals(fallbackUrl)) {
+                intent.putExtra("browser_fallback_url", sanitizedFallback.toString());
+            }
+        }
+        return intent;
+    }
+
     public static void openUrl(final Context context, Uri uri, boolean _allowCustom, boolean tryTelegraph, boolean forceNotInternalForApps, Progress inCaseLoading, String browser, boolean allowIntent, boolean allowInAppBrowser, boolean forceRequest, boolean keepWebAuthTokens) {
         if (context == null || uri == null) {
             return;
         }
+        // AyuGram
+        uri = normalizeSchemelessUri(uri);
         FeedReports.pendingLink.opened(uri.toString()); // a chat's open_link, sent at the open
         if (!keepWebAuthTokens) {
             uri = withoutWebAuthTokens(uri);
@@ -374,6 +528,11 @@ public class Browser {
         final int currentAccount = UserConfig.selectedAccount;
         boolean[] forceBrowser = new boolean[]{false};
         boolean internalUri = isInternalUri(uri, forceBrowser);
+        // AyuGram
+        if (isBlockedUnsafeExternalUrl(uri, internalUri)) {
+            return;
+        }
+        uri = sanitizeExternalUri(uri, internalUri, keepWebAuthTokens);
         String browserPackage = getBrowserPackageName(browser);
         if (browserPackage != null) {
             tryTelegraph = false;
@@ -502,19 +661,30 @@ public class Browser {
             if (internalUri && LaunchActivity.instance != null) {
                 openAsInternalIntent(LaunchActivity.instance, uri.toString(), forceNotInternalForApps, forceRequest, inCaseLoading);
             } else {
+                // AyuGram: validate intent:// fallback URL unconditionally (outside inappBrowser too)
+                if (isIntentScheme && isBlockedUnsafeExternalUrl(uri, false)) {
+                    return;
+                }
                 if (inappBrowser) {
                     if (!openInExternalApp(context, uri.toString(), allowIntent)) {
                         if (uri != null && uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent")) {
                             final Intent intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
                             final String fallbackUrl = intent.getStringExtra("browser_fallback_url");
                             if (!TextUtils.isEmpty(fallbackUrl)) {
-                                uri = Uri.parse(fallbackUrl);
+                                // AyuGram
+                                final String normalizedFallback = normalizeSchemelessWebUrl(fallbackUrl);
+                                final Uri fallbackUri = Uri.parse(normalizedFallback != null ? normalizedFallback : fallbackUrl);
+                                final boolean fallbackInternal = isInternalUri(fallbackUri, null);
+                                if (isBlockedUnsafeExternalUrl(fallbackUri, fallbackInternal)) {
+                                    return;
+                                }
+                                uri = sanitizeExternalUri(fallbackUri, fallbackInternal, keepWebAuthTokens);
                             }
                         }
-                        openInTelegramBrowser(context, uri.toString(), inCaseLoading);
+                        openInTelegramBrowser(context, uri.toString(), inCaseLoading, keepWebAuthTokens);
                     }
                 } else {
-                    openInExternalBrowser(context, uri.toString(), allowIntent, browserPackage);
+                    openInExternalBrowser(context, uri.toString(), allowIntent, browserPackage, keepWebAuthTokens);
                 }
             }
         } catch (Exception e) {
@@ -554,6 +724,22 @@ public class Browser {
     }
 
     public static boolean openInTelegramBrowser(Context context, String url, Browser.Progress progress) {
+        return openInTelegramBrowser(context, url, progress, false);
+    }
+
+    // AyuGram
+    private static boolean openInTelegramBrowser(Context context, String url, Browser.Progress progress, boolean keepWebAuthTokens) {
+        if (url == null) return false;
+        final String normalized = normalizeSchemelessWebUrl(url);
+        if (normalized != null) {
+            url = normalized;
+        }
+        final Uri ayuUri = Uri.parse(url);
+        final boolean ayuInternal = isInternalUri(ayuUri, null);
+        if (isBlockedUnsafeExternalUrl(ayuUri, ayuInternal)) {
+            return false;
+        }
+        url = sanitizeExternalUri(ayuUri, ayuInternal, keepWebAuthTokens).toString();
         FeedReports.pendingLink.opened(url); // a chat's open_link, sent at the open
         if (LaunchActivity.instance != null) {
             BottomSheetTabs tabs = LaunchActivity.instance.getBottomSheetTabs();
@@ -578,14 +764,29 @@ public class Browser {
         return openInExternalBrowser(context, url, allowIntent, null);
     }
     public static boolean openInExternalBrowser(Context context, String url, boolean allowIntent, String browser) {
+        return openInExternalBrowser(context, url, allowIntent, browser, false);
+    }
+
+    // AyuGram
+    private static boolean openInExternalBrowser(Context context, String url, boolean allowIntent, String browser, boolean keepWebAuthTokens) {
         if (url == null) return false;
+        final String normalized = normalizeSchemelessWebUrl(url);
+        if (normalized != null) {
+            url = normalized;
+        }
+        final Uri ayuUri = Uri.parse(url);
+        final boolean ayuInternal = isInternalUri(ayuUri, null);
+        if (isBlockedUnsafeExternalUrl(ayuUri, ayuInternal)) {
+            return false;
+        }
+        url = sanitizeExternalUri(ayuUri, ayuInternal, keepWebAuthTokens).toString();
         FeedReports.pendingLink.opened(url); // a chat's open_link, sent at the open
         try {
             Uri uri = Uri.parse(url);
             final boolean isIntentScheme = uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent");
             if (isIntentScheme && !allowIntent) return false;
             final Intent intent = isIntentScheme ?
-                    parseWebIntent(uri.toString()) :
+                    sanitizeWebIntent(parseWebIntent(uri.toString()), keepWebAuthTokens) :
                     new Intent(Intent.ACTION_VIEW, uri);
             if (!TextUtils.isEmpty(browser)) {
                 intent.setPackage(browser);
@@ -642,8 +843,18 @@ public class Browser {
     public static boolean openInExternalApp(Context context, String url, boolean allowIntent) {
         if (url == null) return false;
         try {
+            // AyuGram
+            final String normalized = normalizeSchemelessWebUrl(url);
+            if (normalized != null) {
+                url = normalized;
+            }
             if (isTonsite(url) || isInternalUrl(url, null)) return false;
             Uri uri = Uri.parse(url);
+            if (isBlockedUnsafeExternalUrl(uri, false)) {
+                return false;
+            }
+            uri = sanitizeExternalUri(uri, false, false);
+            url = uri.toString();
             url = Browser.replace(
                 uri,
                 uri.getScheme() == null ? "https" : uri.getScheme(),
@@ -654,7 +865,7 @@ public class Browser {
             final boolean isIntentScheme = url.startsWith("intent://") || uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent");
             if (isIntentScheme && !allowIntent) return false;
             final Intent intent = isIntentScheme ?
-                parseWebIntent(uri.toString()) :
+                sanitizeWebIntent(parseWebIntent(uri.toString()), false) :
                 new Intent(Intent.ACTION_VIEW, uri);
             if (!isIntentScheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 intent.addCategory(Intent.CATEGORY_BROWSABLE);

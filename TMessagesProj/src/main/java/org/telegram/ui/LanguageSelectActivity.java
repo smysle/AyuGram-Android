@@ -58,6 +58,8 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TranslateAlert2;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
+import one.ayugram.translator.AyuTranslateBridge;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -226,7 +228,8 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateSearchSettings);
                     } else if (position == autoTranslationPosition) {
                         boolean value = !getChatValue();
-                        if (value && !getUserConfig().isPremium()) {
+                        // AyuGram
+                        if (value && !getUserConfig().isPremium() && !AyuTranslateBridge.isCustomProviderActive()) {
                             showDialog(new PremiumFeatureBottomSheet(LanguageSelectActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_TRANSLATIONS, false));
                             return;
                         }
@@ -573,6 +576,16 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
         return getMessagesController().getTranslateController().isFeatureAvailable();
     }
 
+    // AyuGram
+    private boolean isManualTranslationOptionAvailable() {
+        return getMessagesController().isTranslationsManualEnabled() || AyuTranslateBridge.isCustomProviderActive();
+    }
+
+    // AyuGram
+    private boolean isAutoTranslationOptionAvailable() {
+        return AyuTranslateBridge.isCustomProviderActive() || (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked());
+    }
+
     public static final int VIEW_TYPE_LANGUAGE = 0;
     public static final int VIEW_TYPE_SHADOW = 1;
     public static final int VIEW_TYPE_SWITCH = 2;
@@ -618,12 +631,12 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
             } else {
                 int count = 0;
                 count++;
-                if (getMessagesController().isTranslationsManualEnabled() || getMessagesController().isTranslationsAutoEnabled()) {
+                if (isManualTranslationOptionAvailable() || isAutoTranslationOptionAvailable()) {
                     count++;
-                    if (getMessagesController().isTranslationsManualEnabled()) {
+                    if (isManualTranslationOptionAvailable()) {
                         count++;
                     }
-                    if (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked()) {
+                    if (isAutoTranslationOptionAvailable()) {
                         count++;
                     }
                     if (getChatValue() || getContextValue()) {
@@ -786,7 +799,8 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                         cell.setCheckBoxIcon(0);
                     } else if (position == autoTranslationPosition) {
                         cell.setTextAndCheck(LocaleController.getString(R.string.ShowTranslateChatButton), getChatValue(), getContextValue() || getChatValue());
-                        cell.setCheckBoxIcon(!getUserConfig().isPremium() ? R.drawable.permission_locked : 0);
+                        // AyuGram
+                        cell.setCheckBoxIcon(!getUserConfig().isPremium() && !AyuTranslateBridge.isCustomProviderActive() ? R.drawable.permission_locked : 0);
                     }
                     break;
                 }
@@ -805,7 +819,8 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                 }
                 case VIEW_TYPE_HEADER: {
                     HeaderCell header = (HeaderCell) holder.itemView;
-                    header.setText(position == 0 && (getMessagesController().isTranslationsManualEnabled() || getMessagesController().isTranslationsAutoEnabled()) ? LocaleController.getString(R.string.TranslateMessages) : LocaleController.getString(R.string.Language));
+                    // AyuGram
+                    header.setText(position == 0 && (isManualTranslationOptionAvailable() || isAutoTranslationOptionAvailable()) ? LocaleController.getString(R.string.TranslateMessages) : LocaleController.getString(R.string.Language));
                     break;
                 }
             }
@@ -817,10 +832,11 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
             if (search) {
                 return VIEW_TYPE_LANGUAGE;
             } else {
-                if (getMessagesController().isTranslationsManualEnabled() || getMessagesController().isTranslationsAutoEnabled()) {
+                // AyuGram
+                if (isManualTranslationOptionAvailable() || isAutoTranslationOptionAvailable()) {
                     settingsFromPosition = position - i;
                     if (i-- == 0) return VIEW_TYPE_HEADER;
-                    if (getMessagesController().isTranslationsManualEnabled()) {
+                    if (isManualTranslationOptionAvailable()) {
                         if (i-- == 0) {
                             manualTranslationPosition = position;
                             return VIEW_TYPE_SWITCH;
@@ -828,7 +844,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                     } else {
                         manualTranslationPosition = -1;
                     }
-                    if (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked()) {
+                    if (isAutoTranslationOptionAvailable()) {
                         if (i-- == 0) {
                             autoTranslationPosition = position;
                             return VIEW_TYPE_SWITCH;

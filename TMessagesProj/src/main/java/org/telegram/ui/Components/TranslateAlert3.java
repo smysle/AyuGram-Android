@@ -59,6 +59,9 @@ import org.telegram.ui.GradientClip;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
+
+import one.ayugram.translator.AyuTranslateBridge;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 
@@ -116,7 +119,8 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
                     AndroidUtilities.addToClipboard(translated);
                 }
             } else if (item.id == 2) {
-                if (!UserConfig.getInstance(currentAccount).isPremium()) {
+                // AyuGram
+                if (!UserConfig.getInstance(currentAccount).isPremium() && !AyuTranslateBridge.isCustomProviderActive()) {
                     final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
                     if (fragment == null) return;
                     new PremiumFeatureBottomSheet(getContext(), PremiumPreviewFragment.PREMIUM_FEATURE_TRANSLATIONS, true, resourcesProvider)
@@ -371,10 +375,15 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
     }
 
     private int requestId = -1;
+    // AyuGram
+    private int ayuTranslateGen;
     private void requestTranslate() {
         final TLRPC.TL_textWithEntities fromText = new TLRPC.TL_textWithEntities();
         final CharSequence[] message = new CharSequence[] { text };
         fromText.entities = MediaDataController.getInstance(currentAccount).getEntities(message, true);
+        if (fromText.entities == null) {
+            fromText.entities = new ArrayList<>();
+        }
         fromText.text = message[0] == null ? "" : message[0].toString();
 
         if (onUseListener != null) button.setLoading(true);
@@ -412,6 +421,32 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
                 }
 
                 translated = MessageObject.formatTextWithEntities(res);
+                translatedLoading = false;
+
+                adapter.update(true);
+            });
+        } else if (AyuTranslateBridge.isCustomProviderActive() && !TextUtils.isEmpty(fromText.text)) {
+            // AyuGram
+            final int translateGen = ++ayuTranslateGen;
+            final String fromLang = TranslateController.UNKNOWN_LANGUAGE.equals(from_lang) ? null : from_lang;
+            final String targetLang = to_lang != null ? to_lang : TranslateController.currentLanguage();
+            AyuTranslateBridge.translateText(currentAccount, fromText.text, fromText.entities, fromLang, targetLang, null, (res, err) -> {
+                if (translateGen != ayuTranslateGen || isDismissed()) {
+                    return;
+                }
+                button.setLoading(false);
+                if (res == null || TextUtils.isEmpty(res.text)) {
+                    final String errText = !TextUtils.isEmpty(err) ? err : getString(R.string.TranslationFailedAlert2);
+                    BulletinFactory.of(topBulletinContainer, resourcesProvider).createErrorBulletin(errText).show();
+                    button.setText(getString(R.string.OK));
+                    button.setOnClickListener(v -> dismiss());
+                    return;
+                }
+                if (res.entities == null) {
+                    res.entities = new ArrayList<>();
+                }
+                final TLRPC.TL_textWithEntities processed = TranslateAlert2.preprocess(fromText, res);
+                translated = MessageObject.formatTextWithEntities(processed != null ? processed : res);
                 translatedLoading = false;
 
                 adapter.update(true);
@@ -461,6 +496,8 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
         adapter.update(true);
     }
     private void cancelRequest() {
+        // AyuGram
+        ayuTranslateGen++;
         if (requestId >= 0) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(requestId, true);
             requestId = -1;

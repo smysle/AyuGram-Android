@@ -54,7 +54,10 @@ import androidx.core.view.inputmethod.InputContentInfoCompat;
 import org.json.JSONObject;
 import org.telegram.messenger.audioinfo.AudioInfo;
 
+import one.ayugram.AyuConfig;
 import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.translator.AyuTranslateBridge;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.messenger.support.SparseLongArray;
 import org.telegram.messenger.utils.EphemeralMessagesHelper;
 import org.telegram.messenger.utils.tlutils.AmountUtils;
@@ -154,6 +157,81 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
     private final HashMap<String, ImportingStickers> importingStickersFiles = new HashMap<>();
     private final HashMap<String, ImportingStickers> importingStickersMap = new HashMap<>();
+
+    // AyuGram
+    private static final java.util.regex.Pattern AYU_HTTP_URL_PATTERN =
+            java.util.regex.Pattern.compile("(?i)https?://[^\\s<>\"]+");
+
+    // AyuGram
+    private static String ayuTrimTrailingUrlPunctuation(String url) {
+        if (TextUtils.isEmpty(url)) {
+            return url;
+        }
+        int end = url.length();
+        while (end > 0) {
+            char ch = url.charAt(end - 1);
+            if (ch == '.' || ch == ',' || ch == ';' || ch == ':' || ch == '!' || ch == '?' || ch == '\'' || ch == ']' || ch == '}') {
+                end--;
+            } else if (ch == ')') {
+                int open = 0, close = 0;
+                for (int i = 0; i < end; ++i) {
+                    char c = url.charAt(i);
+                    if (c == '(') open++;
+                    else if (c == ')') close++;
+                }
+                if (close > open) {
+                    end--;
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        return url.substring(0, end);
+    }
+
+    // AyuGram
+    private static String ayuExtractFirstHttpUrl(String message, ArrayList<TLRPC.MessageEntity> entities) {
+        String bestUrl = null;
+        int bestOffset = Integer.MAX_VALUE;
+        if (entities != null) {
+            for (int i = 0; i < entities.size(); ++i) {
+                TLRPC.MessageEntity entity = entities.get(i);
+                if (entity == null) {
+                    continue;
+                }
+                String candidate = null;
+                if (entity instanceof TLRPC.TL_messageEntityTextUrl) {
+                    candidate = entity.url;
+                } else if (entity instanceof TLRPC.TL_messageEntityUrl && message != null) {
+                    int start = Math.max(0, entity.offset);
+                    int end = Math.min(message.length(), entity.offset + entity.length);
+                    if (end > start) {
+                        candidate = message.substring(start, end);
+                    }
+                }
+                if (candidate != null) {
+                    String trimmed = candidate.trim();
+                    String lower = trimmed.toLowerCase(Locale.US);
+                    if ((lower.startsWith("http://") || lower.startsWith("https://")) && entity.offset < bestOffset) {
+                        bestOffset = entity.offset;
+                        bestUrl = trimmed;
+                    }
+                }
+            }
+        }
+        if (!TextUtils.isEmpty(message)) {
+            java.util.regex.Matcher matcher = AYU_HTTP_URL_PATTERN.matcher(message);
+            if (matcher.find() && matcher.start() < bestOffset) {
+                String matched = ayuTrimTrailingUrlPunctuation(matcher.group());
+                if (!TextUtils.isEmpty(matched)) {
+                    bestUrl = matched;
+                }
+            }
+        }
+        return bestUrl;
+    }
 
     public static boolean checkUpdateStickersOrder(CharSequence text) {
         if (text instanceof Spannable) {
@@ -3322,7 +3400,13 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         inputMedia = new TLRPC.TL_inputMediaEmpty();
                     } else if (newMsg != null && newMsg.media != null && newMsg.media.webpage != null) {
                         TLRPC.TL_inputMediaWebPage inputWebpage = new TLRPC.TL_inputMediaWebPage();
-                        inputWebpage.url = newMsg.media.webpage.url;
+                        // AyuGram
+                        String ayuWebpageUrl = newMsg.media.webpage.url;
+                        if (AyuConfig.getSettings().getImproveLinkPreviews() && newMsg.media instanceof TLRPC.TL_messageMediaWebPage && !TextUtils.isEmpty(ayuWebpageUrl)) {
+                            ayuWebpageUrl = AyuTranslateBridge.rewriteUrlForPreviewIfEnabled(ayuWebpageUrl);
+                            newMsg.media.webpage.url = ayuWebpageUrl;
+                        }
+                        inputWebpage.url = ayuWebpageUrl;
                         inputWebpage.force_small_media = newMsg.media.force_small_media;
                         inputWebpage.force_large_media = newMsg.media.force_large_media;
                         inputMedia = inputWebpage;
@@ -3619,6 +3703,22 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             req.message = message;
             req.flags |= 2048;
             req.no_webpage = !searchLinks;
+            // AyuGram: guard against overwriting non-webpage media attachments when editing captions
+            final TLRPC.MessageMedia existingMedia = messageObject.messageOwner != null ? messageObject.messageOwner.media : null;
+            final boolean canAttachWebPageMedia = existingMedia == null || existingMedia instanceof TLRPC.TL_messageMediaEmpty || existingMedia instanceof TLRPC.TL_messageMediaWebPage;
+            if (searchLinks && canAttachWebPageMedia && AyuConfig.getSettings().getImproveLinkPreviews()) {
+                final String firstUrl = ayuExtractFirstHttpUrl(message, entities);
+                if (!TextUtils.isEmpty(firstUrl)) {
+                    final String rewritten = AyuTranslateBridge.rewriteUrlForPreviewIfEnabled(firstUrl);
+                    if (!TextUtils.isEmpty(rewritten) && !rewritten.equals(firstUrl)) {
+                        TLRPC.TL_inputMediaWebPage inputWebpage = new TLRPC.TL_inputMediaWebPage();
+                        inputWebpage.url = rewritten;
+                        inputWebpage.optional = false;
+                        req.media = inputWebpage;
+                        req.flags |= 16384;
+                    }
+                }
+            }
         }
         if (messageObject.messageOwner != null && (messageObject.messageOwner.flags & 1073741824) != 0) {
             req.quick_reply_shortcut_id = messageObject.messageOwner.quick_reply_shortcut_id;
@@ -5424,6 +5524,48 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
             if (type == 0 || type == 9 && message != null && encryptedChat != null) {
                 if (encryptedChat == null) {
+                    // AyuGram: improve outgoing link previews without rewriting message text
+                    boolean ayuPreviewRewritten = false;
+                    if (type == 0 && AyuConfig.getSettings().getImproveLinkPreviews()) {
+                        if (mediaWebPage != null && mediaWebPage.webpage != null && !TextUtils.isEmpty(mediaWebPage.webpage.url)) {
+                            final String origUrl = mediaWebPage.webpage.url;
+                            final String rewritten = AyuTranslateBridge.rewriteUrlForPreviewIfEnabled(origUrl);
+                            if (!TextUtils.isEmpty(rewritten) && !rewritten.equals(origUrl)) {
+                                mediaWebPage.webpage.url = rewritten;
+                                ayuPreviewRewritten = true;
+                            } else {
+                                if (!TextUtils.isEmpty(mediaWebPage.webpage.display_url)) {
+                                    final String rawDisplayUrl = mediaWebPage.webpage.display_url;
+                                    final String normalizedDisplayUrl = Browser.normalizeSchemelessWebUrl(rawDisplayUrl);
+                                    final String candidateDisplayUrl = normalizedDisplayUrl != null ? normalizedDisplayUrl : rawDisplayUrl;
+                                    final String rewrittenDisplay = AyuTranslateBridge.rewriteUrlForPreviewIfEnabled(candidateDisplayUrl);
+                                    if (!TextUtils.equals(rewrittenDisplay, candidateDisplayUrl) && TextUtils.equals(origUrl, rewrittenDisplay)) {
+                                        ayuPreviewRewritten = true;
+                                    }
+                                }
+                                if (!ayuPreviewRewritten && !TextUtils.isEmpty(message)) {
+                                    final String firstUrl = ayuExtractFirstHttpUrl(message, entities);
+                                    if (!TextUtils.isEmpty(firstUrl)) {
+                                        final String rewrittenFirst = AyuTranslateBridge.rewriteUrlForPreviewIfEnabled(firstUrl);
+                                        if (!TextUtils.equals(rewrittenFirst, firstUrl) && TextUtils.equals(origUrl, rewrittenFirst)) {
+                                            ayuPreviewRewritten = true;
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (mediaWebPage == null && searchLinks && !TextUtils.isEmpty(message)) {
+                            final String firstUrl = ayuExtractFirstHttpUrl(message, entities);
+                            if (!TextUtils.isEmpty(firstUrl)) {
+                                final String rewritten = AyuTranslateBridge.rewriteUrlForPreviewIfEnabled(firstUrl);
+                                if (!TextUtils.isEmpty(rewritten) && !rewritten.equals(firstUrl)) {
+                                    mediaWebPage = new TLRPC.TL_messageMediaWebPage();
+                                    mediaWebPage.webpage = new TLRPC.TL_webPage();
+                                    mediaWebPage.webpage.url = rewritten;
+                                    ayuPreviewRewritten = true;
+                                }
+                            }
+                        }
+                    }
                     if (mediaWebPage != null) {
                         TLRPC.TL_messages_sendMedia reqSend = new TLRPC.TL_messages_sendMedia();
                         reqSend.ephemeralReceiverBotId = ephemeralReceiverBotId;
@@ -5440,7 +5582,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         inputWebPage.url = mediaWebPage.webpage.url;
                         inputWebPage.force_large_media = mediaWebPage.force_large_media;
                         inputWebPage.force_small_media = mediaWebPage.force_small_media;
-                        inputWebPage.optional = true;
+                        inputWebPage.optional = !ayuPreviewRewritten; // AyuGram
                         reqSend.media = inputWebPage;
                         if (replyToStoryItem != null) {
                             reqSend.reply_to = createReplyInput(replyToStoryItem);

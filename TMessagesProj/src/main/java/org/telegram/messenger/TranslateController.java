@@ -39,6 +39,8 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.RestrictedLanguagesSelectActivity;
 
+import one.ayugram.translator.AyuTranslateBridge;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -91,12 +93,17 @@ public class TranslateController extends BaseController {
     }
 
     public boolean isFeatureAvailable() {
-        return isChatTranslateEnabled() && UserConfig.getInstance(currentAccount).isPremium();
+        // AyuGram
+        return isChatTranslateEnabled() && (UserConfig.getInstance(currentAccount).isPremium() || AyuTranslateBridge.isCustomProviderActive());
     }
 
     public boolean isFeatureAvailable(long dialogId) {
         if (!isChatTranslateEnabled()) {
             return false;
+        }
+        // AyuGram
+        if (AyuTranslateBridge.isCustomProviderActive()) {
+            return true;
         }
         final TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
         return (
@@ -109,7 +116,8 @@ public class TranslateController extends BaseController {
     private Boolean contextTranslateEnabled;
 
     public boolean isChatTranslateEnabled() {
-        if (!getMessagesController().isTranslationsAutoEnabled()) {
+        // AyuGram
+        if (!AyuTranslateBridge.isCustomProviderActive() && !getMessagesController().isTranslationsAutoEnabled()) {
             return false;
         }
         if (chatTranslateEnabled == null) {
@@ -119,7 +127,8 @@ public class TranslateController extends BaseController {
     }
 
     public boolean isContextTranslateEnabled() {
-        if (!getMessagesController().isTranslationsManualEnabled()) {
+        // AyuGram
+        if (!AyuTranslateBridge.isCustomProviderActive() && !getMessagesController().isTranslationsManualEnabled()) {
             return false;
         }
         if (contextTranslateEnabled == null) {
@@ -1103,6 +1112,49 @@ public class TranslateController extends BaseController {
                     }
                 }
 
+                // AyuGram
+                if (AyuTranslateBridge.isCustomProviderActive()) {
+                    final String toLanguage = pendingTranslation1.language != null ? pendingTranslation1.language : currentLanguage();
+                    final ArrayList<Integer> ids = new ArrayList<>(pendingTranslation1.messageIds);
+                    final ArrayList<TLRPC.TL_textWithEntities> texts = new ArrayList<>(pendingTranslation1.messageTexts);
+                    final ArrayList<Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String>> callbacks = new ArrayList<>(pendingTranslation1.callbacks);
+                    final boolean[] errorNotified = new boolean[1];
+                    for (int i = 0; i < ids.size(); ++i) {
+                        final int id = ids.get(i);
+                        final TLRPC.TL_textWithEntities srcText = texts.get(i);
+                        final Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String> _callback = callbacks.get(i);
+                        if (srcText == null || TextUtils.isEmpty(srcText.text)) {
+                            synchronized (TranslateController.this) {
+                                loadingTranslations.remove(id);
+                            }
+                            _callback.run(isTranscription, id, null, toLanguage);
+                            continue;
+                        }
+                        final TLRPC.TL_textWithEntities safeSource = new TLRPC.TL_textWithEntities();
+                        safeSource.text = srcText.text;
+                        safeSource.entities = srcText.entities != null ? srcText.entities : new ArrayList<>();
+                        AyuTranslateBridge.translateText(currentAccount, safeSource.text, safeSource.entities, null, toLanguage, null, (translated, err) -> {
+                            synchronized (TranslateController.this) {
+                                loadingTranslations.remove(id);
+                            }
+                            if (translated != null && translated.text != null) {
+                                if (translated.entities == null) {
+                                    translated.entities = new ArrayList<>();
+                                }
+                                _callback.run(isTranscription, id, TranslateAlert2.preprocess(safeSource, translated), toLanguage);
+                            } else {
+                                _callback.run(isTranscription, id, null, toLanguage);
+                                if (!errorNotified[0] && isTranslatingDialog(dialogId)) {
+                                    errorNotified[0] = true;
+                                    final String errText = !TextUtils.isEmpty(err) ? err : getString(R.string.TranslationFailedAlert2);
+                                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, errText);
+                                }
+                            }
+                        });
+                    }
+                    return;
+                }
+
                 final String method = getMessagesController().config.translationsAutoEnabled.get();
                 if ("alternative".equals(method) || "system".equals(method)) {
                     final String toLanguage = pendingTranslation1.language;
@@ -1381,13 +1433,29 @@ public class TranslateController extends BaseController {
             final PendingPollTranslation pendingTranslation1 = pendingTranslation;
             pendingTranslation.runnable = () -> {
                 synchronized (TranslateController.this) {
-                    ArrayList<PendingTranslation> dialogPendingTranslations1 = pendingTranslations.get(dialogId);
+                    // AyuGram: fix upstream bug removing from pendingTranslations instead of pendingPollTranslations
+                    ArrayList<PendingPollTranslation> dialogPendingTranslations1 = pendingPollTranslations.get(dialogId);
                     if (dialogPendingTranslations1 != null) {
                         dialogPendingTranslations1.remove(pendingTranslation1);
                         if (dialogPendingTranslations1.isEmpty()) {
-                            pendingTranslations.remove(dialogId);
+                            pendingPollTranslations.remove(dialogId);
                         }
                     }
+                }
+
+                // AyuGram
+                if (AyuTranslateBridge.isCustomProviderActive()) {
+                    final String toLanguage = pendingTranslation1.language != null ? pendingTranslation1.language : currentLanguage();
+                    final ArrayList<Integer> ids = new ArrayList<>(pendingTranslation1.messageIds);
+                    final ArrayList<Utilities.Callback3<Integer, PollText, String>> callbacks = new ArrayList<>(pendingTranslation1.callbacks);
+                    final ArrayList<Pair<PollText, PollText>> texts = new ArrayList<>(pendingTranslation1.messageTexts);
+                    for (int p = 0; p < texts.size(); ++p) {
+                        final int msgId = ids.get(p);
+                        final Utilities.Callback3<Integer, PollText, String> cb = callbacks.get(p);
+                        final Pair<PollText, PollText> pair = texts.get(p);
+                        ayuTranslatePollWithCustomProvider(dialogId, msgId, pair.first, pair.second, toLanguage, cb);
+                    }
+                    return;
                 }
 
                 final TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
@@ -1479,6 +1547,116 @@ public class TranslateController extends BaseController {
             };
             AndroidUtilities.runOnUIThread(pendingTranslation.runnable, pendingTranslation.delay);
             pendingTranslation.delay /= 2;
+        }
+    }
+
+    // AyuGram
+    private void ayuTranslatePollWithCustomProvider(
+        long dialogId,
+        int msgId,
+        PollText src,
+        PollText alreadyTranslated,
+        String toLanguage,
+        Utilities.Callback3<Integer, PollText, String> callback
+    ) {
+        if (src == null) {
+            synchronized (TranslateController.this) {
+                loadingTranslations.remove(msgId);
+            }
+            callback.run(msgId, null, toLanguage);
+            return;
+        }
+        final boolean needQuestion = src.question != null && (alreadyTranslated == null || alreadyTranslated.question == null);
+        final boolean needAnswers = src.answers.size() != (alreadyTranslated == null ? 0 : alreadyTranslated.answers.size());
+        final boolean needSolution = src.solution != null && (alreadyTranslated == null || alreadyTranslated.solution == null);
+
+        final ArrayList<TLRPC.TL_textWithEntities> toTranslate = new ArrayList<>();
+        if (needQuestion) {
+            toTranslate.add(src.question);
+        }
+        if (needAnswers) {
+            for (TLRPC.PollAnswer answer : src.answers) {
+                toTranslate.add(answer != null ? answer.text : null);
+            }
+        }
+        if (needSolution) {
+            toTranslate.add(src.solution);
+        }
+
+        final TLRPC.TL_textWithEntities[] translatedParts = new TLRPC.TL_textWithEntities[toTranslate.size()];
+        final boolean[] anySuccess = new boolean[] { toTranslate.isEmpty() };
+        final boolean[] errorNotified = new boolean[1];
+        final int[] remaining = new int[] { toTranslate.size() + 1 };
+
+        final Runnable finish = () -> {
+            synchronized (TranslateController.this) {
+                loadingTranslations.remove(msgId);
+            }
+            if (!anySuccess[0]) {
+                callback.run(msgId, null, toLanguage);
+                return;
+            }
+            final PollText dst = new PollText();
+            int idx = 0;
+            if (alreadyTranslated != null && alreadyTranslated.question != null) {
+                dst.question = alreadyTranslated.question;
+            } else if (src.question != null) {
+                final TLRPC.TL_textWithEntities part = idx < translatedParts.length ? translatedParts[idx++] : null;
+                dst.question = part != null ? part : src.question;
+            }
+            if (needAnswers) {
+                for (TLRPC.PollAnswer answer : src.answers) {
+                    final TLRPC.TL_textWithEntities part = idx < translatedParts.length ? translatedParts[idx++] : null;
+                    TLRPC.PollAnswer dstAnswer = new TLRPC.TL_pollAnswer();
+                    dstAnswer.text = part != null ? part : (answer != null ? answer.text : new TLRPC.TL_textWithEntities());
+                    dstAnswer.option = answer != null ? answer.option : new byte[0];
+                    dst.answers.add(dstAnswer);
+                }
+            } else if (alreadyTranslated != null) {
+                dst.answers = alreadyTranslated.answers;
+            }
+            if (alreadyTranslated != null && alreadyTranslated.solution != null) {
+                dst.solution = alreadyTranslated.solution;
+            } else if (src.solution != null) {
+                final TLRPC.TL_textWithEntities part = idx < translatedParts.length ? translatedParts[idx++] : null;
+                dst.solution = part != null ? part : src.solution;
+            }
+            callback.run(msgId, dst, toLanguage);
+        };
+
+        for (int i = 0; i < toTranslate.size(); ++i) {
+            final int slot = i;
+            final TLRPC.TL_textWithEntities item = toTranslate.get(i);
+            if (item == null || TextUtils.isEmpty(item.text)) {
+                translatedParts[slot] = item != null ? item : new TLRPC.TL_textWithEntities();
+                remaining[0]--;
+                continue;
+            }
+            final TLRPC.TL_textWithEntities safeSrc = new TLRPC.TL_textWithEntities();
+            safeSrc.text = item.text;
+            safeSrc.entities = item.entities != null ? item.entities : new ArrayList<>();
+            AyuTranslateBridge.translateText(currentAccount, safeSrc.text, safeSrc.entities, null, toLanguage, null, (res, err) -> {
+                if (res != null && res.text != null) {
+                    if (res.entities == null) {
+                        res.entities = new ArrayList<>();
+                    }
+                    translatedParts[slot] = TranslateAlert2.preprocess(safeSrc, res);
+                    anySuccess[0] = true;
+                } else {
+                    translatedParts[slot] = safeSrc;
+                    if (!errorNotified[0] && isTranslatingDialog(dialogId)) {
+                        errorNotified[0] = true;
+                        final String errText = !TextUtils.isEmpty(err) ? err : getString(R.string.TranslationFailedAlert2);
+                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, errText);
+                    }
+                }
+                if (--remaining[0] == 0) {
+                    finish.run();
+                }
+            });
+        }
+        if (--remaining[0] == 0) {
+            finish.run();
         }
     }
 
@@ -1775,7 +1953,8 @@ public class TranslateController extends BaseController {
     }
 
     private boolean isLanguageRestricted(String lng) {
-        if (getUserConfig().isPremium()) {
+        // AyuGram
+        if (getUserConfig().isPremium() || AyuTranslateBridge.isCustomProviderActive()) {
             return RestrictedLanguagesSelectActivity.getRestrictedLanguages().contains(lng);
         }
         try {
@@ -1936,6 +2115,32 @@ public class TranslateController extends BaseController {
 
         translatingStories.add(key);
 
+        // AyuGram
+        if (AyuTranslateBridge.isCustomProviderActive()) {
+            final TLRPC.TL_textWithEntities srcText = new TLRPC.TL_textWithEntities();
+            srcText.text = storyItem.caption != null ? storyItem.caption : "";
+            srcText.entities = storyItem.entities != null ? storyItem.entities : new ArrayList<>();
+            final String fromLang = UNKNOWN_LANGUAGE.equals(storyItem.detectedLng) ? null : storyItem.detectedLng;
+            final String targetLang = toLang != null ? toLang : currentLanguage();
+            AyuTranslateBridge.translateText(currentAccount, srcText.text, srcText.entities, fromLang, targetLang, null, (translated, err) -> {
+                storyItem.translatedLng = toLang;
+                if (translated != null && !TextUtils.isEmpty(translated.text)) {
+                    if (translated.entities == null) {
+                        translated.entities = new ArrayList<>();
+                    }
+                    storyItem.translatedText = TranslateAlert2.preprocess(srcText, translated);
+                } else {
+                    storyItem.translatedText = null;
+                }
+                getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
+                translatingStories.remove(key);
+                if (done != null) {
+                    done.run();
+                }
+            });
+            return;
+        }
+
         final TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
         req.flags |= 2;
         final TLRPC.TL_textWithEntities text = new TLRPC.TL_textWithEntities();
@@ -2069,6 +2274,33 @@ public class TranslateController extends BaseController {
         }
 
         translatingPhotos.add(key);
+
+        // AyuGram
+        if (AyuTranslateBridge.isCustomProviderActive()) {
+            final TLRPC.TL_textWithEntities srcText = new TLRPC.TL_textWithEntities();
+            srcText.text = messageObject.messageOwner.message != null ? messageObject.messageOwner.message : "";
+            srcText.entities = messageObject.messageOwner.entities != null ? messageObject.messageOwner.entities : new ArrayList<>();
+            final String fromLang = UNKNOWN_LANGUAGE.equals(messageObject.messageOwner.originalLanguage) ? null : messageObject.messageOwner.originalLanguage;
+            final String targetLang = toLang != null ? toLang : currentLanguage();
+            final long start = System.currentTimeMillis();
+            AyuTranslateBridge.translateText(currentAccount, srcText.text, srcText.entities, fromLang, targetLang, null, (translated, err) -> {
+                messageObject.messageOwner.translatedToLanguage = toLang;
+                if (translated != null && !TextUtils.isEmpty(translated.text)) {
+                    if (translated.entities == null) {
+                        translated.entities = new ArrayList<>();
+                    }
+                    messageObject.messageOwner.translatedText = TranslateAlert2.preprocess(srcText, translated);
+                } else {
+                    messageObject.messageOwner.translatedText = null;
+                }
+                getMessagesStorage().updateMessageCustomParams(key.dialogId, messageObject.messageOwner);
+                translatingPhotos.remove(key);
+                if (done != null) {
+                    AndroidUtilities.runOnUIThread(done, Math.max(0, 400L - (System.currentTimeMillis() - start)));
+                }
+            });
+            return;
+        }
 
         final TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
         req.flags |= 2;
