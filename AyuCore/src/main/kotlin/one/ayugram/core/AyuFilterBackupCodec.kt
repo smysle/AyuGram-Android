@@ -2,9 +2,9 @@ package one.ayugram.core
 
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
-import java.util.Locale
 
 data class AyuRegexFilter(
     val id: String,
@@ -43,6 +43,7 @@ data class AyuFilterImportResult(
 
 object AyuFilterBackupCodec {
     const val BACKUP_VERSION = 2
+    const val MAX_IMPORT_BYTES = AyuBackupCodec.MAX_IMPORT_BYTES
 
     private val gson = GsonBuilder().serializeNulls().disableHtmlEscaping().create()
 
@@ -90,23 +91,35 @@ object AyuFilterBackupCodec {
     }
 
     @JvmStatic
-    fun canonicalizeUuid(raw: String): String? =
-        parseFilterId(raw)?.let { formatCanonicalUuid(it) }
-
-    @JvmStatic
-    fun bytesToHex(bytes: ByteArray): String {
-        val chars = CharArray(bytes.size * 2)
-        val digits = "0123456789abcdef"
-        for (i in bytes.indices) {
-            val v = bytes[i].toInt() and 0xFF
-            chars[i * 2] = digits[v ushr 4]
-            chars[i * 2 + 1] = digits[v and 0x0F]
+    fun canonicalizeUuid(raw: String): String? {
+        if (isCanonicalUuid(raw)) {
+            return raw
         }
-        return String(chars)
+        return parseFilterId(raw)?.let { formatCanonicalUuid(it) }
+    }
+
+    internal fun isCanonicalUuid(raw: String): Boolean {
+        if (raw.length != 36) return false
+        if (raw[8] != '-' || raw[13] != '-' || raw[18] != '-' || raw[23] != '-') return false
+        for (i in 0 until 36) {
+            if (i == 8 || i == 13 || i == 18 || i == 23) continue
+            val c = raw[i]
+            if (!((c in '0'..'9') || (c in 'a'..'f'))) return false
+        }
+        return true
     }
 
     @JvmStatic
+    fun bytesToHex(bytes: ByteArray): String = one.ayugram.core.bytesToHex(bytes)
+
+    @JvmStatic
     fun importJson(json: String): AyuFilterImportResult {
+        if (exceedsUtf8ByteLimit(json, MAX_IMPORT_BYTES)) {
+            return AyuFilterImportResult(
+                accepted = false,
+                error = "Filter backup payload exceeds maximum size of 5 MiB"
+            )
+        }
         val root = AyuBackupCodec.parseStrictJson(json)
             ?: return AyuFilterImportResult(accepted = false, error = "Malformed JSON")
         if (!root.isJsonObject) {
@@ -270,7 +283,7 @@ object AyuFilterBackupCodec {
     fun exportJson(backup: AyuFilterBackup): String =
         gson.toJson(exportJsonObject(backup))
 
-    private fun decodeExclusions(element: com.google.gson.JsonElement?): List<AyuFilterExclusion> {
+    private fun decodeExclusions(element: JsonElement?): List<AyuFilterExclusion> {
         val list = ArrayList<AyuFilterExclusion>()
         if (element == null || !element.isJsonArray) return list
         for (item in element.asJsonArray) {
@@ -306,9 +319,10 @@ object AyuFilterBackupCodec {
         return if (el.isJsonPrimitive && el.asJsonPrimitive.isBoolean) el.asBoolean else defaultValue
     }
 
-    private fun hexDigit(c: Char): Int = when (c.lowercaseChar()) {
+    private fun hexDigit(c: Char): Int = when (c) {
         in '0'..'9' -> c - '0'
-        in 'a'..'f' -> c.lowercaseChar() - 'a' + 10
+        in 'a'..'f' -> c - 'a' + 10
+        in 'A'..'F' -> c - 'A' + 10
         else -> -1
     }
 }

@@ -7433,7 +7433,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 getMessagesStorage().markMessagesAsDeleted(dialogId, messages, true, forAll, 0, topicId);
                 getMessagesStorage().updateDialogsWithDeletedMessages(dialogId, channelId, messages, null);
                 // AyuGram: user-initiated local delete also cleans up preserved history
-                AyuMessagesController.getInstance(currentAccount).onMessagesDeletedLocal(dialogId, new ArrayList<>(messages));
+                AyuMessagesController.getInstance(currentAccount).onMessagesDeletedLocal(dialogId, messages);
             }
             getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, messages, channelId, scheduled, false, movedToScheduled, movedToScheduledMessageId);
         } else {
@@ -8173,8 +8173,6 @@ public class MessagesController extends BaseController implements NotificationCe
                 getSavedMessagesController().deleteAllDialogs();
             }
             getMessagesStorage().deleteDialog(did, onlyHistory);
-            // AyuGram: user-initiated dialog delete/clear also clears preserved deleted history
-            AyuMessagesController.getInstance(currentAccount).clearDeletedMessages(did, null);
             TLRPC.Dialog dialog = dialogs_dict.get(did);
             if (onlyHistory == 0 || onlyHistory == 3) {
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogDeleted, did, 0);
@@ -15734,27 +15732,7 @@ public class MessagesController extends BaseController implements NotificationCe
         });
     }
 
-    private static ArrayList<Integer> collectDeletedMessageIds(LongSparseArray<ArrayList<Integer>> map) {
-        ArrayList<Integer> result = new ArrayList<>();
-        if (map == null) {
-            return result;
-        }
-        HashSet<Integer> seen = new HashSet<>();
-        for (int a = 0, size = map.size(); a < size; a++) {
-            ArrayList<Integer> list = map.valueAt(a);
-            if (list == null) {
-                continue;
-            }
-            for (int b = 0, count = list.size(); b < count; b++) {
-                Integer id = list.get(b);
-                if (id != null && seen.add(id)) {
-                    result.add(id);
-                }
-            }
-        }
-        return result;
-    }
-
+    // AyuGram
     private void notifyMessagesDeletedOnUI(long key, ArrayList<Integer> arrayList) {
         if (arrayList == null || arrayList.isEmpty()) {
             return;
@@ -15795,10 +15773,9 @@ public class MessagesController extends BaseController implements NotificationCe
             if (ids == null || ids.isEmpty()) {
                 return;
             }
-            final ArrayList<Integer> idsCopy = new ArrayList<>(ids);
-            getMessagesStorage().getStorageQueue().postRunnable(() -> getMessagesStorage().deletePushMessages(dialogId, idsCopy));
-            getMessagesStorage().markMessagesAsDeletedRemote(dialogId, channelId, idsCopy, true, 0, 0, (reallyDeleted, preserved) -> {
-                ArrayList<Integer> reallyDeletedIds = collectDeletedMessageIds(reallyDeleted);
+            getMessagesStorage().getStorageQueue().postRunnable(() -> getMessagesStorage().deletePushMessages(dialogId, ids));
+            getMessagesStorage().markMessagesAsDeletedRemote(dialogId, channelId, ids, true, 0, 0, (reallyDeleted, preserved) -> {
+                ArrayList<Integer> reallyDeletedIds = MessagesStorage.collectAllDialogMapIds(reallyDeleted);
                 if (!reallyDeletedIds.isEmpty()) {
                     notifyMessagesDeletedOnUI(channelId == 0 ? 0L : -channelId, reallyDeletedIds);
                 }
@@ -19318,6 +19295,7 @@ public class MessagesController extends BaseController implements NotificationCe
         LongSparseArray<ArrayList<Integer>> scheduledDeletedMessagesFinal = scheduledDeletedMessages;
         LongSparseArray<ArrayList<Integer>> scheduledDeletedMessagesSentFinal = scheduledDeletedMessagesSent;
         LongSparseIntArray clearHistoryMessagesFinal = clearHistoryMessages;
+        // AyuGram
         final boolean ayuSaveDeleted = AyuConfig.getSettings().getSaveDeletedMessages();
         getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
             int updateMask = 0;
@@ -19402,41 +19380,10 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             }
             if (deletedMessagesFinal != null) {
+                // AyuGram
                 if (!ayuSaveDeleted) {
                     for (int a = 0, size = deletedMessagesFinal.size(); a < size; a++) {
-                        long dialogId = deletedMessagesFinal.keyAt(a);
-                        ArrayList<Integer> arrayList = deletedMessagesFinal.valueAt(a);
-                        if (arrayList == null) {
-                            continue;
-                        }
-                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, arrayList, -dialogId, false);
-                        if (dialogId == 0) {
-                            for (int b = 0, size2 = arrayList.size(); b < size2; b++) {
-                                Integer id = arrayList.get(b);
-                                MessageObject obj = dialogMessagesByIds.get(id);
-                                if (obj != null) {
-                                    if (BuildVars.LOGS_ENABLED) {
-                                        FileLog.d("mark messages " + obj.getId() + " deleted");
-                                    }
-                                    obj.deleted = true;
-                                }
-                            }
-                        } else {
-                            ArrayList<MessageObject> objs = dialogMessage.get(dialogId);
-                            if (objs != null) {
-                                for (int i = 0; i < objs.size(); ++i) {
-                                    MessageObject obj = objs.get(i);
-                                    if (obj != null) {
-                                        for (int b = 0, size2 = arrayList.size(); b < size2; b++) {
-                                            if (obj.getId() == arrayList.get(b)) {
-                                                obj.deleted = true;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        notifyMessagesDeletedOnUI(deletedMessagesFinal.keyAt(a), deletedMessagesFinal.valueAt(a));
                     }
                 }
                 getNotificationsController().removeDeletedMessagesFromNotifications(deletedMessagesFinal, false);
@@ -19535,7 +19482,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         continue;
                     }
                     getMessagesStorage().markMessagesAsDeletedRemote(key, -key, arrayList, true, 0, 0, (reallyDeleted, preserved) -> {
-                        ArrayList<Integer> reallyDeletedIds = collectDeletedMessageIds(reallyDeleted);
+                        ArrayList<Integer> reallyDeletedIds = MessagesStorage.collectAllDialogMapIds(reallyDeleted);
                         if (!reallyDeletedIds.isEmpty()) {
                             notifyMessagesDeletedOnUI(key, reallyDeletedIds);
                         }
@@ -19575,7 +19522,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 long key = clearHistoryMessages.keyAt(a);
                 int id = clearHistoryMessages.valueAt(a);
                 getMessagesStorage().getStorageQueue().postRunnable(() -> {
-                    ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, id, false, true);
+                    ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, id, false, true, ayuSaveDeleted); // AyuGram
                     getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, new ArrayList<>(), dialogIds);
                 });
             }
@@ -21516,7 +21463,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     getMessagesStorage().updateDialogsWithDeletedMessages(dialogId, 0, dbMessages, null);
                     // AyuGram: user-initiated range delete also cleans up preserved history
                     if (dbMessages != null && !dbMessages.isEmpty()) {
-                        AyuMessagesController.getInstance(currentAccount).onMessagesDeletedLocal(dialogId, new ArrayList<>(dbMessages));
+                        AyuMessagesController.getInstance(currentAccount).onMessagesDeletedLocal(dialogId, dbMessages);
                     }
                     AndroidUtilities.runOnUIThread(() -> {
                         getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, dbMessages, channelId, false);

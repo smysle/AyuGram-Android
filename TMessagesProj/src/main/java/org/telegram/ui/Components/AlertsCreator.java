@@ -118,9 +118,6 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.AlertDialogDecor;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
-
-import one.ayugram.AyuConfig;
-import one.ayugram.translator.AyuTranslateBridge;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -178,6 +175,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.translator.AyuTranslateBridge;
 
 public class AlertsCreator {
 
@@ -1801,10 +1801,7 @@ public class AlertsCreator {
         final String scheme = parsedUri.getScheme();
         final boolean isWebScheme = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
         if (!isInternal && isWebScheme) {
-            final String stripped = AyuTranslateBridge.stripTrackingIfEnabled(url);
-            if (stripped != null) {
-                url = stripped;
-            }
+            url = AyuTranslateBridge.stripTrackingIfEnabled(url);
         }
         final String resolvedUrl = url;
         final boolean ayuSkipWarning = isWebScheme && AyuConfig.getSettings().getDisableOpenLinkWarning();

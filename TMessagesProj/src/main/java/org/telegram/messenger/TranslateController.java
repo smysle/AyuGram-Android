@@ -23,6 +23,7 @@ import androidx.annotation.Nullable;
 //import com.google.mlkit.nl.translate.Translator;
 //import com.google.mlkit.nl.translate.TranslatorOptions;
 
+import org.telegram.messenger.support.LongSparseIntArray;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.InputSerializedData;
 import org.telegram.tgnet.OutputSerializedData;
@@ -39,8 +40,6 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.RestrictedLanguagesSelectActivity;
 
-import one.ayugram.translator.AyuTranslateBridge;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -53,6 +52,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+
+import one.ayugram.translator.AyuTranslateBridge;
 
 public class TranslateController extends BaseController {
 
@@ -642,6 +643,10 @@ public class TranslateController extends BaseController {
         if (onScreen && isTranslatingDialog(dialogId)) {
             final MessageObject finalMessageObject = messageObject;
             if (finalMessageObject.type == MessageObject.TYPE_ARTICLE) {
+                // AyuGram
+                if (AyuTranslateBridge.isCustomProviderActive() && !getUserConfig().isPremium()) {
+                    return;
+                }
                 if (finalMessageObject.messageOwner.translatedRichMessage == null || !language.equals(finalMessageObject.messageOwner.translatedToLanguage)) {
                     NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslating, finalMessageObject);
                     pushRichMessageToTranslate(finalMessageObject, language, (id, rich, lang) -> {
@@ -976,6 +981,33 @@ public class TranslateController extends BaseController {
     private final Set<Integer> loadingTranscriptionTranslations = new HashSet<>();
     private final HashMap<Long, ArrayList<PendingTranslation>> pendingTranslations = new HashMap<>();
     private final HashMap<Long, ArrayList<PendingTranslation>> pendingTranscriptionsTranslations = new HashMap<>();
+    // AyuGram
+    private int ayuGlobalTranslationGen;
+    private final LongSparseIntArray ayuDialogTranslationGen = new LongSparseIntArray();
+    private final HashMap<Long, HashSet<Integer>> ayuCustomLoadingIds = new HashMap<>();
+    private final HashMap<Long, HashSet<Integer>> ayuCustomTranscriptionLoadingIds = new HashMap<>();
+
+    // AyuGram
+    private static void removeAyuCustomLoadingIdLocked(HashMap<Long, HashSet<Integer>> map, long dialogId, int msgId) {
+        HashSet<Integer> ids = map.get(dialogId);
+        if (ids != null) {
+            ids.remove(msgId);
+            if (ids.isEmpty()) {
+                map.remove(dialogId);
+            }
+        }
+    }
+
+    // AyuGram
+    private boolean isAyuTranslationStale(long dialogId, int expectedGlobalGen, int expectedDialogGen, String toLanguage) {
+        synchronized (this) {
+            if (ayuGlobalTranslationGen != expectedGlobalGen
+                    || ayuDialogTranslationGen.get(dialogId, 0) != expectedDialogGen) {
+                return true;
+            }
+        }
+        return !isTranslatingDialog(dialogId) || !TextUtils.equals(getDialogTranslateTo(dialogId), toLanguage);
+    }
 
     private final HashSet<Integer> loadingSummarizations = new HashSet<>();
 
@@ -1115,9 +1147,21 @@ public class TranslateController extends BaseController {
                 // AyuGram
                 if (AyuTranslateBridge.isCustomProviderActive()) {
                     final String toLanguage = pendingTranslation1.language != null ? pendingTranslation1.language : currentLanguage();
-                    final ArrayList<Integer> ids = new ArrayList<>(pendingTranslation1.messageIds);
-                    final ArrayList<TLRPC.TL_textWithEntities> texts = new ArrayList<>(pendingTranslation1.messageTexts);
-                    final ArrayList<Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String>> callbacks = new ArrayList<>(pendingTranslation1.callbacks);
+                    final ArrayList<Integer> ids = pendingTranslation1.messageIds;
+                    final ArrayList<TLRPC.TL_textWithEntities> texts = pendingTranslation1.messageTexts;
+                    final ArrayList<Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String>> callbacks = pendingTranslation1.callbacks;
+                    final HashMap<Long, HashSet<Integer>> customLoadingMap = isTranscription ? ayuCustomTranscriptionLoadingIds : ayuCustomLoadingIds;
+                    final int globalGen;
+                    final int dialogGen;
+                    synchronized (TranslateController.this) {
+                        globalGen = ayuGlobalTranslationGen;
+                        dialogGen = ayuDialogTranslationGen.get(dialogId, 0);
+                        HashSet<Integer> tracked = customLoadingMap.get(dialogId);
+                        if (tracked == null) {
+                            customLoadingMap.put(dialogId, tracked = new HashSet<>());
+                        }
+                        tracked.addAll(ids);
+                    }
                     final boolean[] errorNotified = new boolean[1];
                     for (int i = 0; i < ids.size(); ++i) {
                         final int id = ids.get(i);
@@ -1126,6 +1170,7 @@ public class TranslateController extends BaseController {
                         if (srcText == null || TextUtils.isEmpty(srcText.text)) {
                             synchronized (TranslateController.this) {
                                 loadingTranslations.remove(id);
+                                removeAyuCustomLoadingIdLocked(customLoadingMap, dialogId, id);
                             }
                             _callback.run(isTranscription, id, null, toLanguage);
                             continue;
@@ -1133,9 +1178,18 @@ public class TranslateController extends BaseController {
                         final TLRPC.TL_textWithEntities safeSource = new TLRPC.TL_textWithEntities();
                         safeSource.text = srcText.text;
                         safeSource.entities = srcText.entities != null ? srcText.entities : new ArrayList<>();
-                        AyuTranslateBridge.translateText(currentAccount, safeSource.text, safeSource.entities, null, toLanguage, null, (translated, err) -> {
+                        AyuTranslateBridge.translateText(safeSource.text, safeSource.entities, null, toLanguage, null, (translated, err, fatal) -> {
+                            final boolean genChanged;
                             synchronized (TranslateController.this) {
-                                loadingTranslations.remove(id);
+                                genChanged = ayuGlobalTranslationGen != globalGen
+                                        || ayuDialogTranslationGen.get(dialogId, 0) != dialogGen;
+                                if (!genChanged) {
+                                    loadingTranslations.remove(id);
+                                    removeAyuCustomLoadingIdLocked(customLoadingMap, dialogId, id);
+                                }
+                            }
+                            if (genChanged || !isTranslatingDialog(dialogId) || !TextUtils.equals(getDialogTranslateTo(dialogId), toLanguage)) {
+                                return;
                             }
                             if (translated != null && translated.text != null) {
                                 if (translated.entities == null) {
@@ -1144,7 +1198,10 @@ public class TranslateController extends BaseController {
                                 _callback.run(isTranscription, id, TranslateAlert2.preprocess(safeSource, translated), toLanguage);
                             } else {
                                 _callback.run(isTranscription, id, null, toLanguage);
-                                if (!errorNotified[0] && isTranslatingDialog(dialogId)) {
+                                if (Boolean.TRUE.equals(fatal) && isTranslatingDialog(dialogId)) {
+                                    toggleTranslatingDialog(dialogId, false);
+                                }
+                                if (!errorNotified[0]) {
                                     errorNotified[0] = true;
                                     final String errText = !TextUtils.isEmpty(err) ? err : getString(R.string.TranslationFailedAlert2);
                                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, errText);
@@ -1446,14 +1503,25 @@ public class TranslateController extends BaseController {
                 // AyuGram
                 if (AyuTranslateBridge.isCustomProviderActive()) {
                     final String toLanguage = pendingTranslation1.language != null ? pendingTranslation1.language : currentLanguage();
-                    final ArrayList<Integer> ids = new ArrayList<>(pendingTranslation1.messageIds);
-                    final ArrayList<Utilities.Callback3<Integer, PollText, String>> callbacks = new ArrayList<>(pendingTranslation1.callbacks);
-                    final ArrayList<Pair<PollText, PollText>> texts = new ArrayList<>(pendingTranslation1.messageTexts);
+                    final ArrayList<Integer> ids = pendingTranslation1.messageIds;
+                    final ArrayList<Utilities.Callback3<Integer, PollText, String>> callbacks = pendingTranslation1.callbacks;
+                    final ArrayList<Pair<PollText, PollText>> texts = pendingTranslation1.messageTexts;
+                    final int globalGen;
+                    final int dialogGen;
+                    synchronized (TranslateController.this) {
+                        globalGen = ayuGlobalTranslationGen;
+                        dialogGen = ayuDialogTranslationGen.get(dialogId, 0);
+                        HashSet<Integer> tracked = ayuCustomLoadingIds.get(dialogId);
+                        if (tracked == null) {
+                            ayuCustomLoadingIds.put(dialogId, tracked = new HashSet<>());
+                        }
+                        tracked.addAll(ids);
+                    }
                     for (int p = 0; p < texts.size(); ++p) {
                         final int msgId = ids.get(p);
                         final Utilities.Callback3<Integer, PollText, String> cb = callbacks.get(p);
                         final Pair<PollText, PollText> pair = texts.get(p);
-                        ayuTranslatePollWithCustomProvider(dialogId, msgId, pair.first, pair.second, toLanguage, cb);
+                        ayuTranslatePollWithCustomProvider(dialogId, msgId, pair.first, pair.second, toLanguage, globalGen, dialogGen, cb);
                     }
                     return;
                 }
@@ -1557,13 +1625,23 @@ public class TranslateController extends BaseController {
         PollText src,
         PollText alreadyTranslated,
         String toLanguage,
+        int globalGen,
+        int dialogGen,
         Utilities.Callback3<Integer, PollText, String> callback
     ) {
         if (src == null) {
+            final boolean genChanged;
             synchronized (TranslateController.this) {
-                loadingTranslations.remove(msgId);
+                genChanged = ayuGlobalTranslationGen != globalGen
+                        || ayuDialogTranslationGen.get(dialogId, 0) != dialogGen;
+                if (!genChanged) {
+                    loadingTranslations.remove(msgId);
+                    removeAyuCustomLoadingIdLocked(ayuCustomLoadingIds, dialogId, msgId);
+                }
             }
-            callback.run(msgId, null, toLanguage);
+            if (!genChanged && isTranslatingDialog(dialogId) && TextUtils.equals(getDialogTranslateTo(dialogId), toLanguage)) {
+                callback.run(msgId, null, toLanguage);
+            }
             return;
         }
         final boolean needQuestion = src.question != null && (alreadyTranslated == null || alreadyTranslated.question == null);
@@ -1589,8 +1667,17 @@ public class TranslateController extends BaseController {
         final int[] remaining = new int[] { toTranslate.size() + 1 };
 
         final Runnable finish = () -> {
+            final boolean genChanged;
             synchronized (TranslateController.this) {
-                loadingTranslations.remove(msgId);
+                genChanged = ayuGlobalTranslationGen != globalGen
+                        || ayuDialogTranslationGen.get(dialogId, 0) != dialogGen;
+                if (!genChanged) {
+                    loadingTranslations.remove(msgId);
+                    removeAyuCustomLoadingIdLocked(ayuCustomLoadingIds, dialogId, msgId);
+                }
+            }
+            if (genChanged || !isTranslatingDialog(dialogId) || !TextUtils.equals(getDialogTranslateTo(dialogId), toLanguage)) {
+                return;
             }
             if (!anySuccess[0]) {
                 callback.run(msgId, null, toLanguage);
@@ -1635,7 +1722,13 @@ public class TranslateController extends BaseController {
             final TLRPC.TL_textWithEntities safeSrc = new TLRPC.TL_textWithEntities();
             safeSrc.text = item.text;
             safeSrc.entities = item.entities != null ? item.entities : new ArrayList<>();
-            AyuTranslateBridge.translateText(currentAccount, safeSrc.text, safeSrc.entities, null, toLanguage, null, (res, err) -> {
+            AyuTranslateBridge.translateText(safeSrc.text, safeSrc.entities, null, toLanguage, null, (res, err, fatal) -> {
+                if (isAyuTranslationStale(dialogId, globalGen, dialogGen, toLanguage)) {
+                    if (--remaining[0] == 0) {
+                        finish.run();
+                    }
+                    return;
+                }
                 if (res != null && res.text != null) {
                     if (res.entities == null) {
                         res.entities = new ArrayList<>();
@@ -1644,10 +1737,17 @@ public class TranslateController extends BaseController {
                     anySuccess[0] = true;
                 } else {
                     translatedParts[slot] = safeSrc;
-                    if (!errorNotified[0] && isTranslatingDialog(dialogId)) {
+                    final boolean isFatal = Boolean.TRUE.equals(fatal);
+                    if (isFatal && isTranslatingDialog(dialogId)) {
+                        toggleTranslatingDialog(dialogId, false);
+                    }
+                    if (!errorNotified[0]) {
                         errorNotified[0] = true;
                         final String errText = !TextUtils.isEmpty(err) ? err : getString(R.string.TranslationFailedAlert2);
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, errText);
+                    }
+                    if (isFatal) {
+                        return;
                     }
                 }
                 if (--remaining[0] == 0) {
@@ -1682,6 +1782,11 @@ public class TranslateController extends BaseController {
             return;
         }
         if (message.messageOwner.rich_message == null) {
+            return;
+        }
+        // AyuGram
+        if (AyuTranslateBridge.isCustomProviderActive() && !getUserConfig().isPremium()) {
+            AndroidUtilities.runOnUIThread(() -> callback.run(message.getId(), null, language));
             return;
         }
 
@@ -1728,6 +1833,19 @@ public class TranslateController extends BaseController {
                             pendingRichTranslations.remove(dialogId);
                         }
                     }
+                }
+
+                // AyuGram
+                if (AyuTranslateBridge.isCustomProviderActive() && !getUserConfig().isPremium()) {
+                    synchronized (TranslateController.this) {
+                        for (int i = 0; i < pendingTranslation1.messageIds.size(); ++i) {
+                            loadingTranslations.remove(pendingTranslation1.messageIds.get(i));
+                        }
+                    }
+                    for (int i = 0; i < pendingTranslation1.callbacks.size(); ++i) {
+                        pendingTranslation1.callbacks.get(i).run(pendingTranslation1.messageIds.get(i), null, pendingTranslation1.language);
+                    }
+                    return;
                 }
 
                 final TLRPC.TL_messages_translateRichMessage req = new TLRPC.TL_messages_translateRichMessage();
@@ -1815,6 +1933,20 @@ public class TranslateController extends BaseController {
 
     public void cancelAllTranslations() {
         synchronized (this) {
+            // AyuGram
+            ayuGlobalTranslationGen++;
+            for (HashSet<Integer> ids : ayuCustomLoadingIds.values()) {
+                if (ids != null) {
+                    loadingTranslations.removeAll(ids);
+                }
+            }
+            ayuCustomLoadingIds.clear();
+            for (HashSet<Integer> ids : ayuCustomTranscriptionLoadingIds.values()) {
+                if (ids != null) {
+                    loadingTranscriptionTranslations.removeAll(ids);
+                }
+            }
+            ayuCustomTranscriptionLoadingIds.clear();
             for (ArrayList<PendingTranslation> translations : pendingTranslations.values()) {
                 if (translations != null) {
                     for (PendingTranslation pendingTranslation : translations) {
@@ -1872,6 +2004,16 @@ public class TranslateController extends BaseController {
 
     public void cancelTranslations(long dialogId) {
         synchronized (this) {
+            // AyuGram
+            ayuDialogTranslationGen.put(dialogId, ayuDialogTranslationGen.get(dialogId, 0) + 1);
+            HashSet<Integer> customIds = ayuCustomLoadingIds.remove(dialogId);
+            if (customIds != null) {
+                loadingTranslations.removeAll(customIds);
+            }
+            HashSet<Integer> customTranscriptionIds = ayuCustomTranscriptionLoadingIds.remove(dialogId);
+            if (customTranscriptionIds != null) {
+                loadingTranscriptionTranslations.removeAll(customTranscriptionIds);
+            }
             ArrayList<PendingTranslation> translations = pendingTranslations.get(dialogId);
             if (translations != null) {
                 for (PendingTranslation pendingTranslation : translations) {
@@ -2122,7 +2264,7 @@ public class TranslateController extends BaseController {
             srcText.entities = storyItem.entities != null ? storyItem.entities : new ArrayList<>();
             final String fromLang = UNKNOWN_LANGUAGE.equals(storyItem.detectedLng) ? null : storyItem.detectedLng;
             final String targetLang = toLang != null ? toLang : currentLanguage();
-            AyuTranslateBridge.translateText(currentAccount, srcText.text, srcText.entities, fromLang, targetLang, null, (translated, err) -> {
+            AyuTranslateBridge.translateText(srcText.text, srcText.entities, fromLang, targetLang, null, (translated, err, fatal) -> {
                 storyItem.translatedLng = toLang;
                 if (translated != null && !TextUtils.isEmpty(translated.text)) {
                     if (translated.entities == null) {
@@ -2283,7 +2425,7 @@ public class TranslateController extends BaseController {
             final String fromLang = UNKNOWN_LANGUAGE.equals(messageObject.messageOwner.originalLanguage) ? null : messageObject.messageOwner.originalLanguage;
             final String targetLang = toLang != null ? toLang : currentLanguage();
             final long start = System.currentTimeMillis();
-            AyuTranslateBridge.translateText(currentAccount, srcText.text, srcText.entities, fromLang, targetLang, null, (translated, err) -> {
+            AyuTranslateBridge.translateText(srcText.text, srcText.entities, fromLang, targetLang, null, (translated, err, fatal) -> {
                 messageObject.messageOwner.translatedToLanguage = toLang;
                 if (translated != null && !TextUtils.isEmpty(translated.text)) {
                     if (translated.entities == null) {

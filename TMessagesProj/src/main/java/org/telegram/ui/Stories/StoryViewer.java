@@ -43,8 +43,6 @@ import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-
-import one.ayugram.ghost.AyuGhostController;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -90,6 +88,8 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Stories.recorder.LivePlayerView;
 
 import java.util.ArrayList;
+
+import one.ayugram.ghost.AyuGhostController;
 
 public class StoryViewer implements NotificationCenter.NotificationCenterDelegate, BaseFragment.AttachedSheet {
 
@@ -190,6 +190,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     PeerStoriesView.VideoPlayerSharedScope currentPlayerScope;
     private boolean isClosed = true;
     private boolean ayuBypassStoryGhostPrompt; // AyuGram
+    private boolean ayuOwnsTempGhost; // AyuGram
     private boolean isRecording;
     AnimationNotificationsLocker locker = new AnimationNotificationsLocker();
     private boolean isWaiting;
@@ -385,6 +386,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         }
         // AyuGram
         if (!ayuBypassStoryGhostPrompt) {
+            ayuOwnsTempGhost = false;
             long storyPeerId = 0;
             if (peerIds != null && position >= 0 && position < peerIds.size()) {
                 Long id = peerIds.get(position);
@@ -401,18 +403,23 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
             if (storyPeerId != 0 && AyuGhostController.getInstance(account).maybeSuggestGhostBeforeStory(
                     context,
                     storyPeerId,
-                    () -> {
+                    tempGhostEnabled -> {
+                        ayuOwnsTempGhost = Boolean.TRUE.equals(tempGhostEnabled);
                         ayuBypassStoryGhostPrompt = true;
                         try {
                             open(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
                         } finally {
                             ayuBypassStoryGhostPrompt = false;
-                            if (!isShowing) {
+                            if (!isShowing && ayuOwnsTempGhost) {
+                                ayuOwnsTempGhost = false;
                                 AyuGhostController.getInstance(account).onStoryViewerClosed();
                             }
                         }
                     },
-                    () -> doOnAnimationReadyRunnables.clear()
+                    () -> {
+                        dayStoryId = 0;
+                        doOnAnimationReadyRunnables.clear();
+                    }
             )) {
                 return;
             }
@@ -2704,7 +2711,11 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         doOnAnimationReadyRunnables.clear();
         selfStoriesViewsOffset = 0;
         lastStoryItem = null;
-        AyuGhostController.getInstance(currentAccount).onStoryViewerClosed(); // AyuGram
+        // AyuGram
+        if (ayuOwnsTempGhost) {
+            ayuOwnsTempGhost = false;
+            AyuGhostController.getInstance(currentAccount).onStoryViewerClosed();
+        }
     }
 
     public void close(boolean backAnimation) {

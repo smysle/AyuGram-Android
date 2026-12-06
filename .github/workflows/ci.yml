@@ -119,7 +119,7 @@ jobs:
           HEAD_SHA="${{ github.event.pull_request.head.sha }}"
           CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
           echo "$CHANGED"
-          if echo "$CHANGED" | grep -Eq '^(TMessagesProj_AppAyu/|TMessagesProj/|AyuCore/|build\.gradle$|settings\.gradle$|gradle\.properties$)'; then
+          if echo "$CHANGED" | grep -Eq '^(TMessagesProj_AppAyu/|TMessagesProj/|AyuCore/|buildSrc/|gradle/|build\.gradle$|settings\.gradle$|gradle\.properties$)'; then
             echo "should_build_apk=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_build_apk=false" >> "$GITHUB_OUTPUT"
@@ -130,6 +130,7 @@ jobs:
     needs: [ayu-core-test, verify-foss-manifest, detect-apk-changes]
     if: >-
       always() &&
+      !cancelled() &&
       needs.ayu-core-test.result == 'success' &&
       needs.verify-foss-manifest.result == 'success' &&
       (
@@ -173,23 +174,8 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
 
-      - name: Cache ccache
-        uses: actions/cache@v4
-        with:
-          path: ~/.ccache
-          key: ccache-android-${{ inputs.abis || 'arm64-v8a' }}-${{ hashFiles('TMessagesProj/jni/CMakeLists.txt') }}
-          restore-keys: |
-            ccache-android-${{ inputs.abis || 'arm64-v8a' }}-
-
-      - name: Install ccache
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ccache
-          ccache --max-size=2G || true
-
       - name: Assemble Debug APK
         env:
-          CCACHE_DIR: ${{ runner.home }}/.ccache
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           ABIS: ${{ inputs.abis || 'arm64-v8a' }}

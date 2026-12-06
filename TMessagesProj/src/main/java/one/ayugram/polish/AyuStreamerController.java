@@ -36,11 +36,9 @@ public final class AyuStreamerController {
     }
 
     public static void toggleStreamerMode() {
-        final boolean next;
         synchronized (AyuStreamerController.class) {
-            next = !AyuConfig.getSettings().getStreamerMode();
+            setStreamerMode(!AyuConfig.getSettings().getStreamerMode());
         }
-        setStreamerMode(next);
     }
 
     private static void refreshActiveAccountNotifications() {
@@ -49,8 +47,8 @@ public final class AyuStreamerController {
                 if (UserConfig.getInstance(a).isClientActivated()) {
                     NotificationsController.getInstance(a).showNotifications();
                 }
-            } catch (Throwable t) {
-                FileLog.e("AyuStreamerController: failed to refresh notifications for account " + a, t);
+            } catch (Exception e) {
+                FileLog.e("AyuStreamerController: failed to refresh notifications for account " + a, e);
             }
         }
     }

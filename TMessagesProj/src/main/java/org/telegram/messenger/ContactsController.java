@@ -386,6 +386,7 @@ public class ContactsController extends BaseController {
         }
     }
 
+    // AyuGram
     private static String getSystemAccountType() {
         try {
             if (ApplicationLoader.applicationContext != null) {

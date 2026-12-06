@@ -82,7 +82,6 @@ import android.text.style.URLSpan;
 import android.util.Pair;
 import android.util.Property;
 import android.util.SparseArray;
-import android.util.SparseBooleanArray;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -119,16 +118,6 @@ import androidx.collection.LongSparseArray;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.ColorUtils;
-
-import one.ayugram.AyuConfig;
-import one.ayugram.data.AyuMessagesController;
-import one.ayugram.filters.AyuFilterController;
-import one.ayugram.ghost.AyuGhostController;
-import one.ayugram.translator.AyuTranslateBridge;
-import one.ayugram.ui.AyuDeletedMessagesActivity;
-import one.ayugram.ui.AyuEditHistorySheet;
-import one.ayugram.ui.AyuFilterEditorDialog;
-import one.ayugram.ui.AyuFilteredMessageCell;
 import androidx.core.graphics.Insets;
 import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
@@ -392,6 +381,16 @@ import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.core.BitwiseUtils;
 import me.vkryl.core.reference.ReferenceList;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.data.AyuMessagesController;
+import one.ayugram.filters.AyuFilterController;
+import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.translator.AyuTranslateBridge;
+import one.ayugram.ui.AyuDeletedMessagesActivity;
+import one.ayugram.ui.AyuEditHistorySheet;
+import one.ayugram.ui.AyuFilterEditorDialog;
+import one.ayugram.ui.AyuFilteredMessageCell;
 
 @SuppressWarnings("unchecked")
 public class ChatActivity extends BaseFragment implements
@@ -1318,9 +1317,9 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_AYU_ADD_FILTER = 201;
     public final static int OPTION_AYU_SHADOW_BAN = 202;
 
-    private final SparseBooleanArray ayuRevealedIds = new SparseBooleanArray();
-    private final SparseBooleanArray ayuFilterEvalCache = new SparseBooleanArray();
-    private final SparseIntArray ayuFilterEvalGroupSizes = new SparseIntArray();
+    private final HashSet<Long> ayuRevealedIds = new HashSet<>();
+    private final HashMap<Long, Boolean> ayuFilterEvalCache = new HashMap<>();
+    private final HashMap<Long, Integer> ayuFilterEvalGroupSizes = new HashMap<>();
     private int ayuFilterEvalRevision = -1;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
@@ -3063,7 +3062,7 @@ public class ChatActivity extends BaseFragment implements
         super.onFragmentCreate();
 
         // AyuGram
-        AyuFilterController.getInstance(currentAccount).ensureLoaded();
+        AyuFilterController.getInstance(currentAccount).ensureLoadedAsync();
         if (dialog_id != 0) {
             AyuMessagesController.getInstance(currentAccount).preloadDialogCache(dialog_id);
         }
@@ -17229,7 +17228,7 @@ public class ChatActivity extends BaseFragment implements
                 int position = view.getBottom();
                 if (position < minPositionHolder) {
                     minPositionHolder = position;
-                    if (view instanceof ChatMessageCell || view instanceof ChatActionCell) {
+                    if (view instanceof ChatMessageCell || view instanceof ChatActionCell || view instanceof AyuFilteredMessageCell) {
                         minMessageChild = view;
                     }
                     minChild = view;
@@ -17306,6 +17305,8 @@ public class ChatActivity extends BaseFragment implements
             MessageObject messageObject;
             if (minMessageChild instanceof ChatMessageCell) {
                 messageObject = ((ChatMessageCell) minMessageChild).getMessageObject();
+            } else if (minMessageChild instanceof AyuFilteredMessageCell) {
+                messageObject = ((AyuFilteredMessageCell) minMessageChild).getMessageObject();
             } else {
                 messageObject = ((ChatActionCell) minMessageChild).getMessageObject();
             }
@@ -17326,7 +17327,7 @@ public class ChatActivity extends BaseFragment implements
         }
         currentFloatingDateOnScreen = false;
         currentFloatingTopicOnScreen = false;
-        currentFloatingTopIsNotMessage = !(minChild instanceof ChatMessageCell || minChild instanceof ChatActionCell);
+        currentFloatingTopIsNotMessage = !(minChild instanceof ChatMessageCell || minChild instanceof ChatActionCell || minChild instanceof AyuFilteredMessageCell);
         if (minDateChild != null) {
             boolean showFloatingView = false;
             if (minDateChild.getY() > clipTop || currentFloatingTopIsNotMessage) {
@@ -23733,25 +23734,60 @@ public class ChatActivity extends BaseFragment implements
             // AyuGram
             if (AyuConfig.getSettings().getDisableAds()) {
                 boolean removedAds = false;
+                boolean clearedQueuedOrBotAds = false;
                 if (botSponsoredMessage != null) {
                     botSponsoredMessage = null;
+                    clearedQueuedOrBotAds = true;
                     updateTopPanel(true);
                 }
                 if (notPushedSponsoredMessages != null && !notPushedSponsoredMessages.isEmpty()) {
                     notPushedSponsoredMessages.clear();
+                    clearedQueuedOrBotAds = true;
                 }
                 for (int i = messages.size() - 1; i >= 0; i--) {
                     MessageObject msg = messages.get(i);
                     if (msg != null && msg.isSponsored()) {
                         messages.remove(i);
+                        messagesDict[0].remove(msg.getId());
+                        ArrayList<MessageObject> dayArr = messagesByDays.get(msg.dateKey);
+                        String removedDayKey = msg.dateKey;
+                        int removedDayKeyInt = msg.dateKeyInt;
+                        boolean removedFromDay = dayArr != null && dayArr.remove(msg);
+                        if (!removedFromDay) {
+                            for (Map.Entry<String, ArrayList<MessageObject>> entry : messagesByDays.entrySet()) {
+                                ArrayList<MessageObject> candidate = entry.getValue();
+                                if (candidate != null && candidate.remove(msg)) {
+                                    dayArr = candidate;
+                                    removedDayKey = entry.getKey();
+                                    removedFromDay = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (removedFromDay && dayArr.isEmpty()) {
+                            messagesByDays.remove(removedDayKey);
+                            if (TextUtils.equals(removedDayKey, msg.dateKey)) {
+                                messagesByDaysSorted.remove(removedDayKeyInt);
+                            } else {
+                                for (int d = messagesByDaysSorted.size() - 1; d >= 0; d--) {
+                                    if (messagesByDaysSorted.valueAt(d) == dayArr) {
+                                        messagesByDaysSorted.removeAt(d);
+                                        break;
+                                    }
+                                }
+                            }
+                            if (i < messages.size() && messages.get(i).isDateObject) {
+                                messages.remove(i);
+                            }
+                        }
                         removedAds = true;
                     }
                 }
-                if (removedAds) {
+                if (removedAds || clearedQueuedOrBotAds) {
                     sponsoredMessagesAdded = false;
-                    if (chatAdapter != null) {
-                        chatAdapter.notifyDataSetChanged(false);
-                    }
+                }
+                if (removedAds && chatAdapter != null) {
+                    chatAdapter.notifyDataSetChanged(false);
                 }
             } else if (!sponsoredMessagesAdded) {
                 addSponsoredMessages(false);
@@ -25074,7 +25110,7 @@ public class ChatActivity extends BaseFragment implements
                             fallbackFieldPanel();
                         } else {
                             // AyuGram: preserve original unrewritten URL in display_url when preview was rewritten
-                            String prevDisplayUrl = foundWebPage != null ? foundWebPage.display_url : null;
+                            String prevDisplayUrl = foundWebPage.display_url;
                             foundWebPage = webPage;
                             if (AyuConfig.getSettings().getImproveLinkPreviews()
                                     && !TextUtils.isEmpty(prevDisplayUrl)
@@ -28525,8 +28561,9 @@ public class ChatActivity extends BaseFragment implements
                     for (int k = 0, kn = groupedMessages.messages.size(); k < kn; k++) {
                         MessageObject gm = groupedMessages.messages.get(k);
                         if (gm != null) {
-                            ayuFilterEvalCache.delete(gm.getId());
-                            ayuFilterEvalGroupSizes.delete(gm.getId());
+                            long gmKey = ayuMessageKey(gm);
+                            ayuFilterEvalCache.remove(gmKey);
+                            ayuFilterEvalGroupSizes.remove(gmKey);
                         }
                     }
                     final MessageObject messageObject = groupedMessages.messages.get(groupedMessages.messages.size() - 1);
@@ -48177,7 +48214,12 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
-    // AyuGram: Strategy B filter helpers, LLM context collector, and preview URL rewriter
+    // AyuGram: filter helpers, LLM context collector, and preview URL rewriter
+    private long ayuMessageKey(@NonNull MessageObject msg) {
+        long bucket = (mergeDialogId != 0 && msg.getDialogId() == mergeDialogId) ? 1L : 0L;
+        return (bucket << 32) | (msg.getId() & 0xFFFFFFFFL);
+    }
+
     private void clearAyuFilterEvalCache() {
         ayuFilterEvalCache.clear();
         ayuFilterEvalGroupSizes.clear();
@@ -48188,16 +48230,18 @@ public class ChatActivity extends BaseFragment implements
         if (msg == null) {
             return;
         }
-        ayuFilterEvalCache.delete(msg.getId());
-        ayuFilterEvalGroupSizes.delete(msg.getId());
+        long key = ayuMessageKey(msg);
+        ayuFilterEvalCache.remove(key);
+        ayuFilterEvalGroupSizes.remove(key);
         if (msg.hasValidGroupId()) {
             MessageObject.GroupedMessages group = groupedMessagesMap.get(msg.getGroupId());
             if (group != null && group.messages != null) {
                 for (int i = 0, n = group.messages.size(); i < n; i++) {
                     MessageObject sibling = group.messages.get(i);
                     if (sibling != null) {
-                        ayuFilterEvalCache.delete(sibling.getId());
-                        ayuFilterEvalGroupSizes.delete(sibling.getId());
+                        long siblingKey = ayuMessageKey(sibling);
+                        ayuFilterEvalCache.remove(siblingKey);
+                        ayuFilterEvalGroupSizes.remove(siblingKey);
                     }
                 }
             }
@@ -48272,8 +48316,8 @@ public class ChatActivity extends BaseFragment implements
         if (msg == null || msg.contentType != 0 || msg.isDateObject || msg.isSponsored()) {
             return false;
         }
-        int msgId = msg.getId();
-        if (ayuRevealedIds.get(msgId, false)) {
+        long key = ayuMessageKey(msg);
+        if (ayuRevealedIds.contains(key)) {
             return false;
         }
         AyuFilterController filterController = AyuFilterController.getInstance(currentAccount);
@@ -48285,23 +48329,29 @@ public class ChatActivity extends BaseFragment implements
         }
         MessageObject.GroupedMessages group = msg.hasValidGroupId() ? groupedMessagesMap.get(msg.getGroupId()) : null;
         int groupSize = (group != null && group.messages != null) ? group.messages.size() : 0;
-        int cachedIdx = ayuFilterEvalCache.indexOfKey(msgId);
-        if (cachedIdx >= 0 && ayuFilterEvalGroupSizes.get(msgId, -1) == groupSize) {
-            return ayuFilterEvalCache.valueAt(cachedIdx);
+        Boolean cached = ayuFilterEvalCache.get(key);
+        Integer cachedGroupSize = cached != null ? ayuFilterEvalGroupSizes.get(key) : null;
+        if (cached != null && cachedGroupSize != null && cachedGroupSize == groupSize) {
+            return cached;
         }
-        boolean filtered = filterController.isMessageFiltered(msg, group, this::resolveAyuReplyMessage);
+        boolean filtered = filterController.isMessageFiltered(
+                msg.getDialogId(),
+                msg,
+                group != null ? group.messages : null,
+                this::resolveAyuReplyMessage
+        );
         if (group != null && group.messages != null && !group.messages.isEmpty()) {
             for (int i = 0, n = group.messages.size(); i < n; i++) {
                 MessageObject sibling = group.messages.get(i);
                 if (sibling != null) {
-                    int sid = sibling.getId();
-                    ayuFilterEvalCache.put(sid, filtered);
-                    ayuFilterEvalGroupSizes.put(sid, groupSize);
+                    long siblingKey = ayuMessageKey(sibling);
+                    ayuFilterEvalCache.put(siblingKey, filtered);
+                    ayuFilterEvalGroupSizes.put(siblingKey, groupSize);
                 }
             }
         } else {
-            ayuFilterEvalCache.put(msgId, filtered);
-            ayuFilterEvalGroupSizes.put(msgId, groupSize);
+            ayuFilterEvalCache.put(key, filtered);
+            ayuFilterEvalGroupSizes.put(key, groupSize);
         }
         return filtered;
     }
@@ -48310,18 +48360,20 @@ public class ChatActivity extends BaseFragment implements
         if (message == null) {
             return;
         }
-        ayuRevealedIds.put(message.getId(), true);
-        ayuFilterEvalCache.delete(message.getId());
-        ayuFilterEvalGroupSizes.delete(message.getId());
+        long key = ayuMessageKey(message);
+        ayuRevealedIds.add(key);
+        ayuFilterEvalCache.remove(key);
+        ayuFilterEvalGroupSizes.remove(key);
         if (message.hasValidGroupId()) {
             MessageObject.GroupedMessages group = groupedMessagesMap.get(message.getGroupId());
             if (group != null && group.messages != null) {
                 for (int i = 0, n = group.messages.size(); i < n; i++) {
                     MessageObject sibling = group.messages.get(i);
                     if (sibling != null) {
-                        ayuRevealedIds.put(sibling.getId(), true);
-                        ayuFilterEvalCache.delete(sibling.getId());
-                        ayuFilterEvalGroupSizes.delete(sibling.getId());
+                        long siblingKey = ayuMessageKey(sibling);
+                        ayuRevealedIds.add(siblingKey);
+                        ayuFilterEvalCache.remove(siblingKey);
+                        ayuFilterEvalGroupSizes.remove(siblingKey);
                     }
                 }
             }

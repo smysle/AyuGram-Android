@@ -118,10 +118,6 @@ import org.telegram.utils.twidget.WidgetSandboxTheme;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DocumentObject;
-
-import one.ayugram.AyuConfig;
-import one.ayugram.core.AyuHistoryPolicy;
-import one.ayugram.data.AyuMessagesController;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLoader;
@@ -274,6 +270,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.core.BitwiseUtils;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuHistoryPolicy;
+import one.ayugram.core.AyuSettingsModel;
+import one.ayugram.data.AyuMessagesController;
 
 public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate, ImageReceiver.ImageReceiverDelegate,
         DownloadController.FileDownloadProgressListener, TextSelectionHelper.SelectableView,
@@ -6372,19 +6373,23 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             messageChanged = true;
         }
         // AyuGram
+        final AyuSettingsModel ayuSettings = AyuConfig.getSettings();
         final boolean ayuNowDeleted = AyuMessagesController.getInstance(currentAccount).isMessageDeleted(messageObject);
-        final boolean ayuNowSemiTransparent = AyuConfig.getSettings().getSemiTransparentDeletedMessages();
-        final String ayuMarksKey = AyuConfig.getSettings().getDeletedMark() + "\0" + AyuConfig.getSettings().getEditedMark();
-        final boolean ayuNowShowSeconds = AyuConfig.getSettings().getShowMessageSeconds();
-        final boolean ayuNowShowFwdDate = AyuConfig.getSettings().getShowForwardedOriginalDate();
+        final boolean ayuNowSemiTransparent = ayuSettings.getSemiTransparentDeletedMessages();
+        final String ayuNowDeletedMark = ayuSettings.getDeletedMark();
+        final String ayuNowEditedMark = ayuSettings.getEditedMark();
+        final boolean ayuNowShowSeconds = ayuSettings.getShowMessageSeconds();
+        final boolean ayuNowShowFwdDate = ayuSettings.getShowForwardedOriginalDate();
         if (ayuWasDeleted != ayuNowDeleted
                 || ayuWasSemiTransparent != ayuNowSemiTransparent
-                || !TextUtils.equals(ayuLastMarksKey, ayuMarksKey)
+                || !TextUtils.equals(ayuLastDeletedMark, ayuNowDeletedMark)
+                || !TextUtils.equals(ayuLastEditedMark, ayuNowEditedMark)
                 || ayuShowSeconds != ayuNowShowSeconds
                 || ayuShowFwdDate != ayuNowShowFwdDate) {
             ayuWasDeleted = ayuNowDeleted;
             ayuWasSemiTransparent = ayuNowSemiTransparent;
-            ayuLastMarksKey = ayuMarksKey;
+            ayuLastDeletedMark = ayuNowDeletedMark;
+            ayuLastEditedMark = ayuNowEditedMark;
             ayuShowSeconds = ayuNowShowSeconds;
             ayuShowFwdDate = ayuNowShowFwdDate;
             dataChanged = true;
@@ -15690,8 +15695,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
      * before a cell lays it out (RichWidgetBlock#estimateSafeArea).
      */
     // AyuGram
-    private static String formatAyuTime(long dateSeconds) {
-        return (AyuConfig.getSettings().getShowMessageSeconds()
+    private static String formatAyuTime(long dateSeconds, AyuSettingsModel settings) {
+        return (settings.getShowMessageSeconds()
                 ? LocaleController.getInstance().getFormatterDayWithSeconds()
                 : LocaleController.getInstance().getFormatterDay()).format(dateSeconds * 1000L);
     }
@@ -15703,10 +15708,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return "";
         } else if (current.realDate != 0) {
             // AyuGram
-            return LocaleController.formatSmallDateChat(current.realDate) + ", " + formatAyuTime(current.realDate);
+            return LocaleController.formatSmallDateChat(current.realDate) + ", " + formatAyuTime(current.realDate, AyuConfig.getSettings());
         } else if (current.isRepostPreview) {
             // AyuGram
-            return LocaleController.formatSmallDateChat(message.messageOwner.date) + ", " + formatAyuTime(message.messageOwner.date);
+            return LocaleController.formatSmallDateChat(message.messageOwner.date) + ", " + formatAyuTime(message.messageOwner.date, AyuConfig.getSettings());
         } else if (edited) {
             if (AppGlobalConfig.getInstance(current.currentAccount).messagePrimaryEditedDate.get()) {
                 if (editDate == 0 && current.isEditing()) {
@@ -15715,7 +15720,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 return LocaleController.formatPmEditedDate(editDate);
             }
             // AyuGram
-            return AyuHistoryPolicy.formatEditedLabel(AyuConfig.getSettings(), getString(R.string.EditedMessage)) + " " + formatAyuTime(message.messageOwner.date);
+            AyuSettingsModel settings = AyuConfig.getSettings();
+            return AyuHistoryPolicy.formatEditedLabel(settings, getString(R.string.EditedMessage)) + " " + formatAyuTime(message.messageOwner.date, settings);
         } else if (current.isSaved && current.messageOwner.fwd_from != null && (current.messageOwner.fwd_from.date != 0 || current.messageOwner.fwd_from.saved_date != 0)
                 // A widget keeps its time alone in Saved Messages: the pill over its corner stays short.
                 && !(MessageObject.getMedia(current.messageOwner) instanceof TLRPC.TL_messageMediaWidget)) {
@@ -15726,7 +15732,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return LocaleController.formatSeenDate(date);
         }
         // AyuGram
-        return formatAyuTime(message.messageOwner.date);
+        return formatAyuTime(message.messageOwner.date, AyuConfig.getSettings());
     }
 
     void measureTime(MessageObject messageObject) {
@@ -17617,18 +17623,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     // AyuGram
     private boolean ayuWasDeleted;
     private boolean ayuWasSemiTransparent;
-    private String ayuLastMarksKey;
+    private String ayuLastDeletedMark;
+    private String ayuLastEditedMark;
     private boolean ayuShowSeconds;
     private boolean ayuShowFwdDate;
     private boolean ayuInsideDrawInternalLayer;
 
     private float getAyuDeletedAlpha() {
-        if (currentMessageObject != null
-                && AyuConfig.getSettings().getSemiTransparentDeletedMessages()
-                && AyuMessagesController.getInstance(currentAccount).isMessageDeleted(currentMessageObject)) {
-            return AyuHistoryPolicy.DELETED_MESSAGE_ALPHA;
-        }
-        return 1f;
+        return (currentMessageObject != null && ayuWasDeleted && ayuWasSemiTransparent)
+                ? AyuHistoryPolicy.DELETED_MESSAGE_ALPHA
+                : 1f;
     }
 
     @SuppressLint("WrongCall")

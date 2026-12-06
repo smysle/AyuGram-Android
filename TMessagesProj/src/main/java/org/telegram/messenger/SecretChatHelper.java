@@ -117,11 +117,11 @@ public class SecretChatHelper extends BaseController {
     protected void processPendingEncMessages() {
         if (!pendingEncMessagesToDelete.isEmpty()) {
             ArrayList<Long> arr = new ArrayList<>(pendingEncMessagesToDelete);
+            // AyuGram
             if (!AyuConfig.getSettings().getSaveDeletedMessages()) {
-                ArrayList<Long> pendingEncMessagesToDeleteCopy = new ArrayList<>(arr);
                 AndroidUtilities.runOnUIThread(() -> {
-                    for (int a = 0; a < pendingEncMessagesToDeleteCopy.size(); a++) {
-                        MessageObject messageObject = getMessagesController().dialogMessagesByRandomIds.get(pendingEncMessagesToDeleteCopy.get(a));
+                    for (int a = 0; a < arr.size(); a++) {
+                        MessageObject messageObject = getMessagesController().dialogMessagesByRandomIds.get(arr.get(a));
                         if (messageObject != null) {
                             messageObject.deleted = true;
                         }

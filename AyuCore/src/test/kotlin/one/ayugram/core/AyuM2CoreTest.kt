@@ -11,7 +11,9 @@ import org.junit.Test
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class AyuM2CoreTest {
 
@@ -120,9 +122,9 @@ class AyuM2CoreTest {
             caseInsensitive = false
         )
         val payload = "a".repeat(35) + "!"
-        val startMs = System.currentTimeMillis()
+        val startNs = System.nanoTime()
         assertFalse("Catastrophic backtracking must fail open (false)", AyuFilterEngine.matchesSingleFilter(evil, payload))
-        val elapsedMs = System.currentTimeMillis() - startMs
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
         assertTrue("ReDoS guard must abort quickly, took ${elapsedMs}ms", elapsedMs < 2000L)
 
         // Even reversed evil regex must fail open (false) on abort, matching Desktop ICU behavior!
@@ -572,9 +574,18 @@ class AyuM2CoreTest {
     @Test
     fun translatorClientGoogleYandexDeepLAndLlmEndToEnd() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val serverFailure = AtomicReference<Throwable?>(null)
         val llmHits = AtomicInteger(0)
         val observedLlmAuthHeaders = CopyOnWriteArrayList<String>()
         val googleHits = AtomicInteger(0)
+
+        fun recordFailure(block: () -> Unit) {
+            try {
+                block()
+            } catch (t: Throwable) {
+                serverFailure.compareAndSet(null, t)
+            }
+        }
 
         // Google endpoint
         server.createContext("/google") { ex ->
@@ -582,9 +593,11 @@ class AyuM2CoreTest {
             val reqBody = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             val apiKey = ex.requestHeaders.getFirst("X-Goog-Api-Key") ?: ""
             val contentType = ex.requestHeaders.getFirst("Content-Type") ?: ""
-            assertEquals(AyuTranslatorProtocol.GOOGLE_DEFAULT_API_KEY, apiKey)
-            assertTrue(contentType.contains("application/json+protobuf"))
-            assertTrue(reqBody.contains("wt_lib"))
+            recordFailure {
+                assertEquals(AyuTranslatorProtocol.GOOGLE_DEFAULT_API_KEY, apiKey)
+                assertTrue(contentType.contains("application/json+protobuf"))
+                assertTrue(reqBody.contains("wt_lib"))
+            }
             val resp = """[["你好<br>世界"]]""".toByteArray(StandardCharsets.UTF_8)
             ex.sendResponseHeaders(200, resp.size.toLong())
             ex.responseBody.use { it.write(resp) }
@@ -593,11 +606,13 @@ class AyuM2CoreTest {
         // Yandex endpoint
         server.createContext("/yandex") { ex ->
             val query = ex.requestURI.rawQuery ?: ""
-            assertTrue(query.contains("srv=android"))
-            assertTrue(query.contains("-0-0"))
             val form = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
-            assertTrue(form.contains("lang=ru"))
-            assertTrue(form.contains("text=Hello"))
+            recordFailure {
+                assertTrue(query.contains("srv=android"))
+                assertTrue(query.contains("-0-0"))
+                assertTrue(form.contains("lang=ru"))
+                assertTrue(form.contains("text=Hello"))
+            }
             val resp = """{"code":200,"lang":"en-ru","text":["Привет"]}""".toByteArray(StandardCharsets.UTF_8)
             ex.sendResponseHeaders(200, resp.size.toLong())
             ex.responseBody.use { it.write(resp) }
@@ -607,9 +622,11 @@ class AyuM2CoreTest {
         server.createContext("/deepl") { ex ->
             val auth = ex.requestHeaders.getFirst("Authorization") ?: ""
             val body = JsonParser.parseString(ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)).asJsonObject
-            assertEquals("DeepL-Auth-Key dl-key-1234", auth)
-            assertEquals("DE", body.get("target_lang").asString)
-            assertEquals("prefer_more", body.get("formality").asString)
+            recordFailure {
+                assertEquals("DeepL-Auth-Key dl-key-1234", auth)
+                assertEquals("DE", body.get("target_lang").asString)
+                assertEquals("prefer_more", body.get("formality").asString)
+            }
             val resp = """{"translations":[{"text":"Hallo Welt"}]}""".toByteArray(StandardCharsets.UTF_8)
             ex.sendResponseHeaders(200, resp.size.toLong())
             ex.responseBody.use { it.write(resp) }
@@ -618,7 +635,9 @@ class AyuM2CoreTest {
         // DeepLX endpoint
         server.createContext("/deeplx") { ex ->
             val auth = ex.requestHeaders.getFirst("Authorization") ?: ""
-            assertEquals("Bearer lx-token-5678", auth)
+            recordFailure {
+                assertEquals("Bearer lx-token-5678", auth)
+            }
             val resp = """{"code":200,"data":"你好 DeepLX"}""".toByteArray(StandardCharsets.UTF_8)
             ex.sendResponseHeaders(200, resp.size.toLong())
             ex.responseBody.use { it.write(resp) }
@@ -649,8 +668,10 @@ class AyuM2CoreTest {
 
         // Anthropic endpoint
         server.createContext("/anthropic/v1/messages") { ex ->
-            assertEquals("2023-06-01", ex.requestHeaders.getFirst("anthropic-version"))
-            assertEquals("ant-key-9999", ex.requestHeaders.getFirst("x-api-key"))
+            recordFailure {
+                assertEquals("2023-06-01", ex.requestHeaders.getFirst("anthropic-version"))
+                assertEquals("ant-key-9999", ex.requestHeaders.getFirst("x-api-key"))
+            }
             val resp = """{"content":[{"type":"text","text":"Claude OK"}]}""".toByteArray(StandardCharsets.UTF_8)
             ex.sendResponseHeaders(200, resp.size.toLong())
             ex.responseBody.use { it.write(resp) }
@@ -784,10 +805,13 @@ class AyuM2CoreTest {
                 AyuTranslationRequest("Hi", "en", "zh-CN")
             )
             assertFalse(fail401Res.ok)
+            assertFalse("401 must be non-retryable", fail401Res.retryable)
             assertEquals("401 must not retry", 1, authFailHits.get())
             assertNotNull(fail401Res.errorMessage)
             assertFalse("Secret key must be redacted", fail401Res.errorMessage!!.contains("sk-secret-fail-7777"))
             assertTrue(fail401Res.errorMessage!!.contains("[redacted]"))
+
+            serverFailure.get()?.let { throw AssertionError("Server handler assertion failed", it) }
         } finally {
             server.stop(0)
         }
@@ -880,5 +904,342 @@ class AyuM2CoreTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Remediation Regression Tests (Regex Budget/Cache, Surrogates, HTML Depth,
+    //    DeepL 456, Redirect Security, Cache Bounds, UTF-8 Limit, Unmodifiable Models)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun boundedCharSequenceSharesBudgetAcrossSubSequences() {
+        val bounded = BoundedCharSequence("abcdefghij", maxOps = 5)
+        bounded[0]
+        bounded[1]
+        bounded[2]
+        val sub = bounded.subSequence(3, 10)
+        sub[0]
+        sub[1]
+        var exceeded = false
+        try {
+            sub[2]
+        } catch (_: RegexStepLimitExceededException) {
+            exceeded = true
+        }
+        assertTrue("subSequence must share parent op budget", exceeded)
+    }
+
+    @Test
+    fun urlHygieneRegexGuardAndLruCacheAndSurrogatePercentDecode() {
+        // 1. Alternation regex that can trigger StackOverflowError or step-limit on long URLs must fail open safely.
+        val longPath = "a".repeat(12_000)
+        val inputUrl = "https://example.com/$longPath"
+        val evilRules = listOf(
+            LinkPreviewRule(match = "(a|b)+/x", replacement = "https://safe.example.com/y", isRegex = true, enabled = true),
+            LinkPreviewRule(match = "(.*a){20}b", replacement = "https://safe.example.com/y", isRegex = true, enabled = true)
+        )
+        assertEquals(inputUrl, AyuUrlHygiene.rewriteLinkPreviewUrl(inputUrl, evilRules))
+
+        // 2. Regex compilation LRU cache stays bounded at MAX_REGEX_CACHE_ENTRIES (64).
+        for (i in 0 until 80) {
+            val rule = LinkPreviewRule(
+                match = "^host$i\\.example\\.com$",
+                replacement = "fix$i.example.com",
+                isRegex = true,
+                enabled = true
+            )
+            assertEquals(
+                "https://fix$i.example.com/p",
+                AyuUrlHygiene.rewriteLinkPreviewUrl("https://host$i.example.com/p", listOf(rule))
+            )
+        }
+        assertTrue(
+            "Regex cache size must stay <= ${AyuUrlHygiene.MAX_REGEX_CACHE_ENTRIES}",
+            AyuUrlHygiene.getRegexCacheSizeForTesting() <= AyuUrlHygiene.MAX_REGEX_CACHE_ENTRIES
+        )
+
+        // 3. Surrogate pairs survive percentDecode alongside '%' and '+'.
+        val emoji = "\uD83D\uDE00"
+        val suppLetter = "\uD835\uDC00" // MATHEMATICAL BOLD CAPITAL A (isLetterOrDigit = true)
+        assertEquals("hi $emoji there", AyuUrlHygiene.percentDecode("hi%20$emoji+there", decodePlus = true))
+        assertEquals("hi $emoji+there", AyuUrlHygiene.percentDecode("hi%20$emoji+there", decodePlus = false))
+
+        // Twitter share token 't=' containing supplementary Unicode letter + '%' is decoded intact (not corrupted to '?').
+        assertEquals(
+            "https://x.com/user/status/1",
+            AyuUrlHygiene.stripTrackingParams("https://x.com/user/status/1?t=${suppLetter}%5Fabc")
+        )
+    }
+
+    @Test
+    fun htmlDecoderDepthLimitStripsDeepTagsWithoutLeakingMarkup() {
+        // 70 balanced nested <b> tags (> MAX_HTML_OPEN_DEPTH = 64):
+        val deepBalanced = "<b>".repeat(70) + "Hello" + "</b>".repeat(70)
+        val decodedBalanced = AyuTranslatorProtocol.decodeHtmlWithSpans(deepBalanced)
+        assertEquals("Hello", decodedBalanced.text)
+        assertFalse("Must not leak raw <b> markup", decodedBalanced.text.contains('<'))
+        assertEquals(64, decodedBalanced.spans.size)
+        for (span in decodedBalanced.spans) {
+            assertEquals(0, span.start)
+            assertEquals(5, span.length)
+        }
+
+        // 64 outer <i> tags + 1 inner <b> tag at depth 65:
+        val mixedDeep = "<i>".repeat(64) + "<b data-id=\"1\">World</b>" + "</i>".repeat(64)
+        val decodedMixed = AyuTranslatorProtocol.decodeHtmlWithSpans(mixedDeep)
+        assertEquals("World", decodedMixed.text)
+        assertEquals(64, decodedMixed.spans.size)
+        assertTrue(decodedMixed.spans.all { it.tag == "i" && it.start == 0 && it.length == 5 })
+
+        // 70 unclosed <b> tags:
+        val deepUnclosed = "<b>".repeat(70) + "Tail"
+        val decodedUnclosed = AyuTranslatorProtocol.decodeHtmlWithSpans(deepUnclosed)
+        assertEquals("Tail", decodedUnclosed.text)
+        assertEquals(64, decodedUnclosed.spans.size)
+    }
+
+    @Test
+    fun translatorDeepL456RedirectsContentLengthHostlessUriAndCacheBounds() {
+        // Hostless URIs must be rejected by parseValidHttpUri.
+        assertFalse(AyuTranslatorProtocol.isValidHttpUrl("https://@"))
+        assertFalse(AyuTranslatorProtocol.isValidHttpUrl("https://:8080"))
+        assertFalse(AyuTranslatorProtocol.isValidHttpUrl("http:///v1"))
+        assertEquals("", AyuTranslatorProtocol.buildLlmEndpoint("https://@", "openai_chat"))
+        assertEquals("", AyuTranslatorProtocol.buildLlmModelsEndpoint("https://:8080"))
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val deepL456Hits = AtomicInteger(0)
+        val fail500Hits = AtomicInteger(0)
+        val redirect307TargetHits = AtomicInteger(0)
+        val redirect307ObservedMethod = AtomicReference<String>("")
+        val redirectCrossHostHits = AtomicInteger(0)
+        val redirectLoopHits = AtomicInteger(0)
+        val hugeCacheHits = AtomicInteger(0)
+
+        // DeepL 456 Quota Exceeded -> non-retryable (1 hit, retryable = false)
+        server.createContext("/deepl456") { ex ->
+            deepL456Hits.incrementAndGet()
+            val err = """{"message":"Quota exceeded"}""".toByteArray(StandardCharsets.UTF_8)
+            ex.sendResponseHeaders(456, err.size.toLong())
+            ex.responseBody.use { it.write(err) }
+        }
+
+        // Persistent 500 -> retries exhausted, retryable = true
+        server.createContext("/always500/chat/completions") { ex ->
+            fail500Hits.incrementAndGet()
+            val err = """{"error":{"message":"Upstream unavailable"}}""".toByteArray(StandardCharsets.UTF_8)
+            ex.sendResponseHeaders(500, err.size.toLong())
+            ex.responseBody.use { it.write(err) }
+        }
+
+        // Same-host 307 redirect preserving POST body & headers
+        server.createContext("/redir-ok/chat/completions") { ex ->
+            ex.requestBody.readBytes()
+            ex.responseHeaders.add("Location", "/redir-target/chat/completions")
+            ex.sendResponseHeaders(307, -1)
+            ex.close()
+        }
+        server.createContext("/redir-target/chat/completions") { ex ->
+            redirect307TargetHits.incrementAndGet()
+            redirect307ObservedMethod.set(ex.requestMethod)
+            ex.requestBody.readBytes()
+            val resp = """{"choices":[{"message":{"content":"Redirected OK"}}]}""".toByteArray(StandardCharsets.UTF_8)
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+
+        // Cross-host redirect -> MUST be blocked without retry
+        server.createContext("/redir-cross/chat/completions") { ex ->
+            redirectCrossHostHits.incrementAndGet()
+            ex.requestBody.readBytes()
+            ex.responseHeaders.add("Location", "http://evil.invalid/steal")
+            ex.sendResponseHeaders(307, -1)
+            ex.close()
+        }
+
+        // Cross-host redirect on fetchModels -> MUST be blocked
+        server.createContext("/redir-models/models") { ex ->
+            ex.responseHeaders.add("Location", "http://evil.invalid/models")
+            ex.sendResponseHeaders(302, -1)
+            ex.close()
+        }
+
+        // >2-hop redirect chain -> MUST be blocked
+        server.createContext("/redir-loop/chat/completions") { ex ->
+            redirectLoopHits.incrementAndGet()
+            ex.requestBody.readBytes()
+            ex.responseHeaders.add("Location", "/redir-loop/chat/completions")
+            ex.sendResponseHeaders(307, -1)
+            ex.close()
+        }
+
+        // Oversized single response (> MAX_SINGLE_CACHE_ENTRY_CHARS) -> succeeds but skips LRU cache
+        val hugeTranslation = "X".repeat(AyuTranslatorClient.MAX_SINGLE_CACHE_ENTRY_CHARS + 512)
+        server.createContext("/huge-google") { ex ->
+            hugeCacheHits.incrementAndGet()
+            ex.requestBody.readBytes()
+            val resp = """[["$hugeTranslation"]]""".toByteArray(StandardCharsets.UTF_8)
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val client = AyuTranslatorClient(connectTimeoutMs = 5000, readTimeoutMs = 5000).apply {
+                deepLFreeEndpointUrl = "$base/deepl456"
+                googleEndpointUrl = "$base/huge-google"
+                baseRetryBackoffMs = 1L
+            }
+
+            // 1. DeepL 456 must NOT retry and must mark retryable = false.
+            val dlSettings = AyuSettingsModel.DEFAULT.withTranslationProvider("deepl").withDeepLMode("free")
+            val dlRes = client.translate(dlSettings, AyuTranslatorSecrets(deepLApiKey = "dl-key-456"), AyuTranslationRequest("Hi", "en", "de"))
+            assertFalse(dlRes.ok)
+            assertFalse("DeepL 456 must be non-retryable", dlRes.retryable)
+            assertEquals(1, deepL456Hits.get())
+
+            // 2. Persistent 500 exhausts retries and reports retryable = true.
+            val llmBase = AyuSettingsModel.DEFAULT
+                .withTranslationProvider("llm")
+                .withLlmApiFormat("openai_chat")
+                .withLlmModel("gpt-4.1-mini")
+            val res500 = client.translate(
+                llmBase.withLlmApiUrl("$base/always500"),
+                AyuTranslatorSecrets(llmApiKeysRaw = "sk-key-500"),
+                AyuTranslationRequest("Hi", "en", "zh-CN")
+            )
+            assertFalse(res500.ok)
+            assertTrue("HTTP 500 must report retryable = true", res500.retryable)
+            assertEquals(5, fail500Hits.get())
+
+            // 3. Same-host 307 redirect succeeds and preserves POST method.
+            val redirOk = client.translate(
+                llmBase.withLlmApiUrl("$base/redir-ok"),
+                AyuTranslatorSecrets(llmApiKeysRaw = "sk-key-redir"),
+                AyuTranslationRequest("Hi", "en", "zh-CN")
+            )
+            assertTrue("Same-host 307 must succeed: ${redirOk.errorMessage}", redirOk.ok)
+            assertEquals("Redirected OK", redirOk.translatedText)
+            assertEquals(1, redirect307TargetHits.get())
+            assertEquals("POST", redirect307ObservedMethod.get())
+
+            // 4. Cross-host redirect is blocked with 0 retries & retryable = false.
+            val redirCross = client.translate(
+                llmBase.withLlmApiUrl("$base/redir-cross"),
+                AyuTranslatorSecrets(llmApiKeysRaw = "sk-key-cross"),
+                AyuTranslationRequest("Hi", "en", "zh-CN")
+            )
+            assertFalse(redirCross.ok)
+            assertFalse("Blocked redirect must be non-retryable", redirCross.retryable)
+            assertEquals(1, redirectCrossHostHits.get())
+            assertTrue(redirCross.errorMessage!!.contains("Redirect blocked"))
+
+            // 5. Cross-host redirect on fetchModels is also blocked with retryable = false.
+            val modelsBlocked = client.fetchModels(
+                llmBase.withLlmApiUrl("$base/redir-models"),
+                AyuTranslatorSecrets(llmApiKeysRaw = "sk-key-models")
+            )
+            assertFalse(modelsBlocked.ok)
+            assertFalse(modelsBlocked.retryable)
+            assertTrue(modelsBlocked.errorMessage!!.contains("Redirect blocked"))
+
+            // 6. >2-hop redirect loop is blocked (initial + 2 hops = 3 hits, no retry).
+            val redirLoop = client.translate(
+                llmBase.withLlmApiUrl("$base/redir-loop"),
+                AyuTranslatorSecrets(llmApiKeysRaw = "sk-key-loop"),
+                AyuTranslationRequest("Hi", "en", "zh-CN")
+            )
+            assertFalse(redirLoop.ok)
+            assertFalse(redirLoop.retryable)
+            assertEquals(3, redirectLoopHits.get())
+            assertTrue(redirLoop.errorMessage!!.contains("Redirect blocked"))
+
+            // 7. Direct unit check of HTTPS -> HTTP scheme downgrade & missing Location blocking.
+            var downgradeBlocked = false
+            try {
+                client.resolveAllowedRedirectUrl("https://api.example.com/v1", "http://api.example.com/v1", 301, 0)
+            } catch (e: Exception) {
+                downgradeBlocked = e.message?.contains("Redirect blocked (HTTP 301)") == true
+            }
+            assertTrue("HTTPS -> HTTP downgrade must be blocked", downgradeBlocked)
+            assertEquals(
+                "https://api.example.com/v1",
+                client.resolveAllowedRedirectUrl("http://api.example.com/v1", "https://api.example.com/v1", 301, 0)
+            )
+
+            // 8. API-safe 64-bit Content-Length header parsing (no URLConnection.getContentLengthLong / API 24).
+            assertEquals(-1L, client.parseContentLengthHeader(null))
+            assertEquals(-1L, client.parseContentLengthHeader(""))
+            assertEquals(-1L, client.parseContentLengthHeader("not-a-number"))
+            assertEquals(4096L, client.parseContentLengthHeader(" 4096 "))
+            assertEquals(5_000_000_000L, client.parseContentLengthHeader("5000000000"))
+
+            // 9. Oversized response (> MAX_SINGLE_CACHE_ENTRY_CHARS) skips LRU cache.
+            client.clearCache()
+            val googleSettings = AyuSettingsModel.DEFAULT.withTranslationProvider("google")
+            val huge1 = client.translate(googleSettings, AyuTranslatorSecrets(), AyuTranslationRequest("Big", "en", "zh-CN"))
+            val huge2 = client.translate(googleSettings, AyuTranslatorSecrets(), AyuTranslationRequest("Big", "en", "zh-CN"))
+            assertTrue(huge1.ok)
+            assertTrue(huge2.ok)
+            assertEquals(hugeTranslation.length, huge1.translatedText!!.length)
+            assertEquals("Oversized translation must not be cached", 2, hugeCacheHits.get())
+            assertEquals(0, client.getCacheStatsForTesting().first)
+            assertEquals(0, client.getCacheStatsForTesting().second)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun filterBackupCodecEnforcesUtf8SizeLimitAndZeroAllocCounterMatchesUtf8() {
+        // Zero-allocation UTF-8 counter matches exact UTF-8 byte lengths across 1/2/3/4-byte code points.
+        val sample = "a\u00E9\u4E2D\uD83D\uDE00" // 1 + 2 + 3 + 4 = 10 UTF-8 bytes
+        assertEquals(10, sample.toByteArray(StandardCharsets.UTF_8).size)
+        assertFalse(exceedsUtf8ByteLimit(sample, 10))
+        assertTrue(exceedsUtf8ByteLimit(sample, 9))
+
+        // Oversized filter backup (> 5 MiB) is rejected cleanly.
+        val oversized = "{\"version\":2,\"filters\":[{\"id\":\"00000000-0000-4000-8000-000000000001\",\"text\":\"" +
+            "a".repeat(AyuFilterBackupCodec.MAX_IMPORT_BYTES + 16) +
+            "\",\"enabled\":true,\"reversed\":false,\"caseInsensitive\":false,\"dialogId\":null}]}"
+        val res = AyuFilterBackupCodec.importJson(oversized)
+        assertFalse("Filter backup > 5 MiB must be rejected", res.accepted)
+        assertNotNull(res.error)
+    }
+
+    @Test
+    fun settingsModelShadowBanIdSetAndUnmodifiableCollectionsAndPreIndexedExclusions() {
+        val model = AyuSettingsModel.DEFAULT.withShadowBanIds(listOf(100L, -200L, 100L)).validated()
+        assertEquals(setOf(100L, -200L), model.shadowBanIdSet)
+        assertTrue(100L in model.shadowBanIdSet)
+        assertTrue(-200L in model.shadowBanIdSet)
+        assertFalse(300L in model.shadowBanIdSet)
+
+        // Collections exposed to Java callers must reject mutation.
+        fun assertUnmodifiable(block: () -> Unit) {
+            var threw = false
+            try {
+                block()
+            } catch (_: UnsupportedOperationException) {
+                threw = true
+            }
+            assertTrue("Expected UnsupportedOperationException", threw)
+        }
+
+        assertUnmodifiable { (model.shadowBanIdSet as MutableSet<Long>).add(999L) }
+        assertUnmodifiable { (model.shadowBanIds as MutableList<Long>).add(999L) }
+        assertUnmodifiable { (model.linkPreviewRules as MutableList<LinkPreviewRule>).clear() }
+        assertUnmodifiable { (AyuBackupCodec.FORBIDDEN_SECRET_KEYS as MutableSet<String>).add("x") }
+        assertUnmodifiable { (AyuUrlHygiene.EXACT_TRACKING_PARAMS as MutableSet<String>).add("x") }
+        assertUnmodifiable { (AyuUrlHygiene.DEFAULT_LINK_PREVIEW_RULES as MutableList<LinkPreviewRule>).clear() }
+        assertUnmodifiable { (AyuSettingsModel.VALID_TRANSLATION_PROVIDERS as MutableSet<String>).add("x") }
+        assertUnmodifiable { (AyuTranslatorProtocol.DEEPL_FORMALITY_LANGUAGES as MutableSet<String>).add("XX") }
+
+        // Pre-indexed exclusions overload parity.
+        val sharedId = "11111111-1111-4111-8111-111111111111"
+        val filters = listOf(AyuRegexFilter(sharedId, "promo", true, false, true, null))
+        assertTrue(AyuFilterEngine.matchesRegexFiltersWithDialogExclusions(-10L, "PROMO", filters, null))
+        assertFalse(AyuFilterEngine.matchesRegexFiltersWithDialogExclusions(-10L, "PROMO", filters, setOf(sharedId)))
     }
 }

@@ -129,6 +129,10 @@ public class NewsAds {
             requestId = connections.sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
                 requestId = -1;
                 loading = false;
+                // AyuGram
+                if (AyuConfig.getSettings().getDisableAds()) {
+                    return;
+                }
                 if (!(res instanceof TLRPC.TL_messages_sponsoredMessages) || res.messages.isEmpty()) {
                     // No ads (or an error): nothing more this session.
                     exhausted = true;

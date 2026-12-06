@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AyuAppName">AyuGram</string>
     <string name="AyuPreferences">Настройки AyuGram</string>
     <string name="AyuGhostMode">Режим призрака</string>
     <string name="AyuSpySettings">История сообщений и антиудаление</string>
@@ -23,11 +22,8 @@
     <string name="AyuSpySummaryDeletedOnly">Только удалённые сообщения</string>
     <string name="AyuSpySummaryEditsOnly">Только история правок</string>
     <string name="AyuSpySummaryOff">Выключено</string>
-    <string name="AyuQuickUiSection">Быстрые действия</string>
     <string name="AyuShowGhostToggleInMenu">Показать переключатель призрака в меню</string>
     <string name="AyuSettingsFooter">AyuGram Android · Core Spec v1</string>
-    <string name="AyuGhostModeEnabledToast">Режим призрака включён</string>
-    <string name="AyuGhostModeDisabledToast">Режим призрака выключен</string>
 
     <!-- Ghost Mode Settings -->
     <string name="AyuUseGlobalGhostMode">Глобальный режим призрака</string>
@@ -104,7 +100,7 @@
     <string name="AyuShadowBanAdded">Добавлено в теневой бан</string>
     <string name="AyuShadowBanRemoved">Убрано из теневого бана</string>
 
-    <!-- Main Settings Hub (M2) -->
+    <!-- Main Settings Hub Summaries -->
     <string name="AyuTranslatorSettings">Переводчик</string>
     <string name="AyuFiltersSummaryOnOne">Вкл. · 1 правило</string>
     <string name="AyuFiltersSummaryOn">Вкл. · правил: %1$d</string>
@@ -145,7 +141,6 @@
     <string name="AyuFilterScopeChat">Чат %1$d</string>
     <string name="AyuFilterFlagCI">Регистр</string>
     <string name="AyuFilterFlagRev">Инв.</string>
-    <string name="AyuFilterFlagDisabled">Выкл.</string>
     <string name="AyuFilterEnabledToast">Фильтр включён</string>
     <string name="AyuFilterDisabledToast">Фильтр выключен</string>
     <string name="AyuShadowBanHeader">Теневой бан</string>
@@ -261,6 +256,9 @@
     <string name="AyuBackupImportFailed">Ошибка импорта: %1$s</string>
     <string name="AyuBackupExportFailed">Ошибка экспорта: %1$s</string>
     <string name="AyuBackupFileTooLarge">Файл превышает лимит 5 МиБ</string>
+    <string name="AyuBackupInvalidFormat">Неверный формат</string>
+    <string name="AyuBackupOpenInputFailed">Не удалось открыть входной файл</string>
+    <string name="AyuBackupOpenOutputFailed">Не удалось открыть выходной файл</string>
     <string name="AyuClipboardEmpty">Буфер обмена пуст</string>
     <string name="AyuBackupDangerHeader">Сброс</string>
     <string name="AyuResetAllSettings">Сбросить все настройки по умолчанию</string>
@@ -269,7 +267,7 @@
     <string name="AyuSettingsResetDone">Все настройки сброшены к значениям по умолчанию</string>
     <string name="AyuBackupSecurityFooter">В целях безопасности 10 конфиденциальных полей с API-ключами и секретами (таких как ключи LLM, DeepL и хеши код-пароля) никогда не экспортируются и не импортируются, оставаясь надёжно изолированными в Android Keystore.</string>
 
-    <!-- Appearance & General (M3) -->
+    <!-- Appearance & General -->
     <string name="AyuAppearanceSettings">Внешний вид и общие</string>
     <string name="AyuAppearanceSummary">Иконка · Удобство · Конфиденциальность</string>
     <string name="AyuAppearanceSummaryStreamerOn">Режим стримера включён</string>

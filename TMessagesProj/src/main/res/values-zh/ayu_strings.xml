@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AyuAppName">AyuGram</string>
     <string name="AyuPreferences">AyuGram 偏好设置</string>
     <string name="AyuGhostMode">幽灵模式</string>
     <string name="AyuSpySettings">消息历史与防撤回</string>
@@ -23,11 +22,8 @@
     <string name="AyuSpySummaryDeletedOnly">仅保存已撤回消息</string>
     <string name="AyuSpySummaryEditsOnly">仅保存编辑历史</string>
     <string name="AyuSpySummaryOff">已关闭</string>
-    <string name="AyuQuickUiSection">快捷入口</string>
     <string name="AyuShowGhostToggleInMenu">在菜单中显示幽灵模式开关</string>
     <string name="AyuSettingsFooter">AyuGram Android · Core Spec v1</string>
-    <string name="AyuGhostModeEnabledToast">已开启幽灵模式</string>
-    <string name="AyuGhostModeDisabledToast">已关闭幽灵模式</string>
 
     <!-- Ghost Mode Settings -->
     <string name="AyuUseGlobalGhostMode">全局幽灵模式</string>
@@ -104,7 +100,7 @@
     <string name="AyuShadowBanAdded">已加入暗中屏蔽</string>
     <string name="AyuShadowBanRemoved">已移出暗中屏蔽</string>
 
-    <!-- Main Settings Hub (M2) -->
+    <!-- Main Settings Hub Summaries -->
     <string name="AyuTranslatorSettings">翻译器</string>
     <string name="AyuFiltersSummaryOnOne">已开启 · 1 条规则</string>
     <string name="AyuFiltersSummaryOn">已开启 · %1$d 条规则</string>
@@ -145,7 +141,6 @@
     <string name="AyuFilterScopeChat">会话 %1$d</string>
     <string name="AyuFilterFlagCI">忽略大小写</string>
     <string name="AyuFilterFlagRev">反向</string>
-    <string name="AyuFilterFlagDisabled">已停用</string>
     <string name="AyuFilterEnabledToast">已启用过滤规则</string>
     <string name="AyuFilterDisabledToast">已停用过滤规则</string>
     <string name="AyuShadowBanHeader">暗中屏蔽</string>
@@ -261,6 +256,9 @@
     <string name="AyuBackupImportFailed">导入失败：%1$s</string>
     <string name="AyuBackupExportFailed">导出失败：%1$s</string>
     <string name="AyuBackupFileTooLarge">文件大小超过 5 MiB 上限</string>
+    <string name="AyuBackupInvalidFormat">格式无效</string>
+    <string name="AyuBackupOpenInputFailed">无法打开输入文件</string>
+    <string name="AyuBackupOpenOutputFailed">无法打开输出文件</string>
     <string name="AyuClipboardEmpty">剪贴板为空</string>
     <string name="AyuBackupDangerHeader">重置</string>
     <string name="AyuResetAllSettings">重置全部设置为默认</string>
@@ -269,7 +267,7 @@
     <string name="AyuSettingsResetDone">已重置全部设置为默认值</string>
     <string name="AyuBackupSecurityFooter">出于安全考虑，10 个敏感 API 密钥与机密字段（如 LLM API 密钥、DeepL 密钥、密码哈希等）绝不会被导出或导入，始终安全隔离保存在 Android Keystore 中。</string>
 
-    <!-- Appearance & General (M3) -->
+    <!-- Appearance & General -->
     <string name="AyuAppearanceSettings">外观与常规</string>
     <string name="AyuAppearanceSummary">应用图标 · 实用功能 · 隐私保护</string>
     <string name="AyuAppearanceSummaryStreamerOn">主播模式已开启</string>

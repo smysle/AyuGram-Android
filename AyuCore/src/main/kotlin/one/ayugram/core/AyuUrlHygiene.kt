@@ -3,6 +3,7 @@ package one.ayugram.core
 import java.io.ByteArrayOutputStream
 import java.net.IDN
 import java.nio.charset.StandardCharsets
+import java.util.Collections
 import java.util.Locale
 import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
@@ -26,142 +27,169 @@ object AyuUrlHygiene {
     const val MAX_REGEX_CACHE_ENTRIES = 64
     const val MAX_REWRITTEN_URL_LENGTH = 8192
     const val REGEX_TIME_LIMIT_STEPS = 2000
-    const val REGEX_STACK_LIMIT_BYTES = 262144
+
+    private data class RegexCacheKey(val pattern: String, val flags: Int)
+
+    private val regexCacheLock = Any()
+    private val regexCache = object : LinkedHashMap<RegexCacheKey, Pattern?>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RegexCacheKey, Pattern?>?): Boolean =
+            size > MAX_REGEX_CACHE_ENTRIES
+    }
 
     @JvmField
-    val EXACT_TRACKING_PARAMS: Set<String> = linkedSetOf(
-        "dclid",
-        "fbclid",
-        "from_spmid",
-        "gbraid",
-        "gclid",
-        "icid",
-        "igsh",
-        "igshid",
-        "li_fat_id",
-        "msclkid",
-        "ref_src",
-        "ref_url",
-        "share_medium",
-        "share_plat",
-        "share_session_id",
-        "share_source",
-        "share_tag",
-        "share_times",
-        "si",
-        "spm_id_from",
-        "ttclid",
-        "twclid",
-        "vd_source",
-        "wbraid",
-        "yclid"
+    val EXACT_TRACKING_PARAMS: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            "dclid",
+            "fbclid",
+            "from_spmid",
+            "gbraid",
+            "gclid",
+            "icid",
+            "igsh",
+            "igshid",
+            "li_fat_id",
+            "msclkid",
+            "ref_src",
+            "ref_url",
+            "share_medium",
+            "share_plat",
+            "share_session_id",
+            "share_source",
+            "share_tag",
+            "share_times",
+            "si",
+            "spm_id_from",
+            "ttclid",
+            "twclid",
+            "vd_source",
+            "wbraid",
+            "yclid"
+        )
     )
 
     @JvmField
-    val TRACKING_PARAM_PREFIXES: List<String> = listOf(
-        "utm_",
-        "mc_",
-        "_hs",
-        "hsa_",
-        "mtm_",
-        "pk_",
-        "oly_",
-        "vero_",
-        "icid_"
+    val TRACKING_PARAM_PREFIXES: List<String> = Collections.unmodifiableList(
+        listOf(
+            "utm_",
+            "mc_",
+            "_hs",
+            "hsa_",
+            "mtm_",
+            "pk_",
+            "oly_",
+            "vero_",
+            "icid_"
+        )
     )
 
     @JvmField
-    val AUTH_BYPASS_URL_SUBSTRINGS: List<String> = listOf(
-        "autologin_token",
-        "oauth",
-        "redirect_uri",
-        "code_challenge",
-        "samlrequest",
-        "samlresponse"
+    val AUTH_BYPASS_URL_SUBSTRINGS: List<String> = Collections.unmodifiableList(
+        listOf(
+            "autologin_token",
+            "oauth",
+            "redirect_uri",
+            "code_challenge",
+            "samlrequest",
+            "samlresponse"
+        )
     )
 
     @JvmField
-    val AUTH_BYPASS_TOKENS: Set<String> = linkedSetOf(
-        "auth",
-        "authorize",
-        "callback",
-        "login",
-        "oauth",
-        "oauth2",
-        "oidc",
-        "openid",
-        "saml",
-        "saml2",
-        "sign-in",
-        "sign_in",
-        "signin",
-        "sso"
+    val AUTH_BYPASS_TOKENS: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            "auth",
+            "authorize",
+            "callback",
+            "login",
+            "oauth",
+            "oauth2",
+            "oidc",
+            "openid",
+            "saml",
+            "saml2",
+            "sign-in",
+            "sign_in",
+            "signin",
+            "sso"
+        )
     )
 
     @JvmField
-    val SIGNED_QUERY_PARAMS: Set<String> = linkedSetOf(
-        "hmac",
-        "sig",
-        "signature",
-        "x-amz-signature",
-        "x-cos-signature",
-        "x-goog-signature",
-        "x-oss-signature"
+    val SIGNED_QUERY_PARAMS: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            "hmac",
+            "sig",
+            "signature",
+            "x-amz-signature",
+            "x-cos-signature",
+            "x-goog-signature",
+            "x-oss-signature"
+        )
     )
 
     @JvmField
-    val EXTERNAL_BLOCKED_SCHEMES: Set<String> = linkedSetOf(
-        "file",
-        "smb",
-        "nfs",
-        "afp",
-        "cifs",
-        "dav",
-        "davs",
-        "webdav",
-        "search",
-        "search-ms",
-        "shell",
-        "javascript",
-        "vbscript",
-        "jar",
-        "jnlp",
-        "jnlps",
-        "mk",
-        "its",
-        "mhtml",
-        "hcp",
-        "res"
+    val EXTERNAL_BLOCKED_SCHEMES: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            "file",
+            "smb",
+            "nfs",
+            "afp",
+            "cifs",
+            "dav",
+            "davs",
+            "webdav",
+            "search",
+            "search-ms",
+            "shell",
+            "javascript",
+            "vbscript",
+            "jar",
+            "jnlp",
+            "jnlps",
+            "mk",
+            "its",
+            "mhtml",
+            "hcp",
+            "res"
+        )
     )
 
     @JvmField
-    val REGEX_REPLACEMENT_UNSAFE_PREFIXES: List<String> = listOf(
-        "javascript:",
-        "vbscript:",
-        "data:",
-        "file:"
+    val REGEX_REPLACEMENT_UNSAFE_PREFIXES: List<String> = Collections.unmodifiableList(
+        listOf(
+            "javascript:",
+            "vbscript:",
+            "data:",
+            "file:"
+        )
     )
 
     @JvmField
-    val COMMON_SUBDOMAINS_STRIPPED: List<String> = listOf(
-        "www.",
-        "mobile.",
-        "m."
+    val COMMON_SUBDOMAINS_STRIPPED: List<String> = Collections.unmodifiableList(
+        listOf(
+            "www.",
+            "mobile.",
+            "m."
+        )
     )
 
     @JvmField
-    val PRESERVE_SUBDOMAIN_RULE_HOSTS: Set<String> = linkedSetOf(
-        "tiktok.com"
+    val PRESERVE_SUBDOMAIN_RULE_HOSTS: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            "tiktok.com"
+        )
     )
 
     @JvmField
-    val DEFAULT_LINK_PREVIEW_RULES: List<LinkPreviewRule> = listOf(
-        LinkPreviewRule(match = "twitter.com", replacement = "fixupx.com", isRegex = false, enabled = true),
-        LinkPreviewRule(match = "x.com", replacement = "fixupx.com", isRegex = false, enabled = true),
-        LinkPreviewRule(match = "tiktok.com", replacement = "kktiktok.com", isRegex = false, enabled = true),
-        LinkPreviewRule(match = "reddit.com", replacement = "vxreddit.com", isRegex = false, enabled = true),
-        LinkPreviewRule(match = "instagram.com", replacement = "kkclip.com", isRegex = false, enabled = true),
-        LinkPreviewRule(match = "pixiv.net", replacement = "phixiv.net", isRegex = false, enabled = true)
+    val DEFAULT_LINK_PREVIEW_RULES: List<LinkPreviewRule> = Collections.unmodifiableList(
+        listOf(
+            LinkPreviewRule(match = "twitter.com", replacement = "fixupx.com", isRegex = false, enabled = true),
+            LinkPreviewRule(match = "x.com", replacement = "fixupx.com", isRegex = false, enabled = true),
+            LinkPreviewRule(match = "tiktok.com", replacement = "kktiktok.com", isRegex = false, enabled = true),
+            LinkPreviewRule(match = "reddit.com", replacement = "vxreddit.com", isRegex = false, enabled = true),
+            LinkPreviewRule(match = "instagram.com", replacement = "kkclip.com", isRegex = false, enabled = true),
+            LinkPreviewRule(match = "pixiv.net", replacement = "phixiv.net", isRegex = false, enabled = true)
+        )
     )
 
     private val BILIBILI_HOSTS = setOf("bilibili.com", "b23.tv")
@@ -212,14 +240,22 @@ object AyuUrlHygiene {
         }
 
         val rawSegments = rawQuery.split('&')
-        for (segment in rawSegments) {
-            if (segment.isEmpty()) continue
+        val decodedKeys = arrayOfNulls<String>(rawSegments.size)
+        val eqIndices = IntArray(rawSegments.size)
+        for (idx in rawSegments.indices) {
+            val segment = rawSegments[idx]
+            if (segment.isEmpty()) {
+                eqIndices[idx] = -1
+                continue
+            }
             val eqIdx = segment.indexOf('=')
+            eqIndices[idx] = eqIdx
             val rawKey = if (eqIdx >= 0) segment.substring(0, eqIdx) else segment
             val decodedKey = percentDecode(rawKey, decodePlus = false).lowercase(Locale.ROOT)
             if (decodedKey in SIGNED_QUERY_PARAMS) {
                 return url
             }
+            decodedKeys[idx] = decodedKey
         }
 
         val isBilibili = matchesHostOrSubdomain(normalizedHost, BILIBILI_HOSTS)
@@ -227,15 +263,15 @@ object AyuUrlHygiene {
 
         val kept = ArrayList<String>(rawSegments.size)
         var removedAny = false
-        for (segment in rawSegments) {
-            if (segment.isEmpty()) {
+        for (idx in rawSegments.indices) {
+            val segment = rawSegments[idx]
+            val decodedKey = decodedKeys[idx]
+            if (decodedKey == null) {
                 kept.add(segment)
                 continue
             }
-            val eqIdx = segment.indexOf('=')
-            val rawKey = if (eqIdx >= 0) segment.substring(0, eqIdx) else segment
+            val eqIdx = eqIndices[idx]
             val rawValue = if (eqIdx >= 0) segment.substring(eqIdx + 1) else null
-            val decodedKey = percentDecode(rawKey, decodePlus = false).lowercase(Locale.ROOT)
 
             if (shouldStripParam(decodedKey, rawValue, isBilibili, isTwitter)) {
                 removedAny = true
@@ -485,11 +521,10 @@ object AyuUrlHygiene {
         if (!isSafeRegexReplacement(replacement)) {
             return null
         }
-        val pattern = try {
-            Pattern.compile(matchPattern, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-        } catch (_: PatternSyntaxException) {
-            return null
-        }
+        val pattern = getOrCompileRegex(
+            matchPattern,
+            Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+        ) ?: return null
 
         val isHostOnly = !containsUrlDelimiter(matchPattern) && !containsUrlDelimiter(replacement)
         return try {
@@ -520,11 +555,33 @@ object AyuUrlHygiene {
             }
         } catch (_: RegexStepLimitExceededException) {
             null
+        } catch (_: StackOverflowError) {
+            null
         } catch (_: IllegalArgumentException) {
             null
         } catch (_: IndexOutOfBoundsException) {
             null
         }
+    }
+
+    internal fun getRegexCacheSizeForTesting(): Int = synchronized(regexCacheLock) { regexCache.size }
+
+    private fun getOrCompileRegex(pattern: String, flags: Int): Pattern? {
+        val key = RegexCacheKey(pattern, flags)
+        synchronized(regexCacheLock) {
+            if (regexCache.containsKey(key)) {
+                return regexCache[key]
+            }
+        }
+        val compiled = try {
+            Pattern.compile(pattern, flags)
+        } catch (_: PatternSyntaxException) {
+            null
+        }
+        synchronized(regexCacheLock) {
+            regexCache[key] = compiled
+        }
+        return compiled
     }
 
     private fun containsUrlDelimiter(value: String): Boolean =
@@ -710,15 +767,16 @@ object AyuUrlHygiene {
         )
     }
 
-    private fun percentDecode(input: String, decodePlus: Boolean): String {
+    internal fun percentDecode(input: String, decodePlus: Boolean): String {
         if (!input.contains('%') && (!decodePlus || !input.contains('+'))) {
             return input
         }
-        val out = ByteArrayOutputStream(input.length)
+        val len = input.length
+        val out = ByteArrayOutputStream(len)
         var i = 0
-        while (i < input.length) {
+        while (i < len) {
             val ch = input[i]
-            if (ch == '%' && i + 2 < input.length) {
+            if (ch == '%' && i + 2 < len) {
                 val hi = hexDigit(input[i + 1])
                 val lo = hexDigit(input[i + 2])
                 if (hi >= 0 && lo >= 0) {
@@ -731,9 +789,16 @@ object AyuUrlHygiene {
                 i++
                 continue
             }
-            val bytes = input.substring(i, i + 1).toByteArray(StandardCharsets.UTF_8)
-            out.write(bytes)
-            i++
+            if (ch.code < 0x80) {
+                out.write(ch.code)
+                i++
+            } else {
+                val cp = input.codePointAt(i)
+                val count = Character.charCount(cp)
+                val bytes = input.substring(i, i + count).toByteArray(StandardCharsets.UTF_8)
+                out.write(bytes)
+                i += count
+            }
         }
         return String(out.toByteArray(), StandardCharsets.UTF_8)
     }
@@ -743,29 +808,5 @@ object AyuUrlHygiene {
         in 'a'..'f' -> c - 'a' + 10
         in 'A'..'F' -> c - 'A' + 10
         else -> -1
-    }
-
-    private class RegexStepLimitExceededException : RuntimeException()
-
-    private class BoundedCharSequence(
-        private val delegate: CharSequence,
-        private val maxOps: Int
-    ) : CharSequence {
-        private var ops = 0
-
-        override val length: Int
-            get() = delegate.length
-
-        override fun get(index: Int): Char {
-            if (++ops > maxOps) {
-                throw RegexStepLimitExceededException()
-            }
-            return delegate[index]
-        }
-
-        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
-            BoundedCharSequence(delegate.subSequence(startIndex, endIndex), maxOps - ops)
-
-        override fun toString(): String = delegate.toString()
     }
 }

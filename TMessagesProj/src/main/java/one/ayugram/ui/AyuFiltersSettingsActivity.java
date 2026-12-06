@@ -4,21 +4,19 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.net.Uri;
 import android.text.TextUtils;
 import android.view.View;
 
-import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.FileLog;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
-import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.BulletinFactory;
@@ -27,13 +25,11 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 
-import java.nio.charset.StandardCharsets;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
 import one.ayugram.AyuConfig;
-import one.ayugram.core.AyuBackupCodec;
-import one.ayugram.core.AyuFilterImportResult;
 import one.ayugram.core.AyuRegexFilter;
 import one.ayugram.core.AyuSettingsModel;
 import one.ayugram.filters.AyuFilterController;
@@ -52,12 +48,12 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
     private static final int ID_COPY_FILTERS_JSON = 22;
     private static final int ID_PASTE_FILTERS_JSON = 23;
 
-    private static final int ID_FILTER_BASE = 1000;
-    private static final int ID_SHADOW_BAN_BASE = 10000;
+    private static final int ID_FILTER_ITEM = 1000;
+    private static final int ID_SHADOW_BAN_ITEM = 10000;
 
     @Override
     public boolean onFragmentCreate() {
-        AyuFilterController.getInstance(currentAccount).ensureLoaded();
+        AyuFilterController.getInstance(currentAccount).ensureLoadedAsync();
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuFiltersUpdated);
         return super.onFragmentCreate();
     }
@@ -122,7 +118,6 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
         final List<AyuRegexFilter> filters = AyuFilterController.getInstance(currentAccount).getAllFilters();
         final List<Long> shadowBanIds = s.getShadowBanIds();
 
-        // Section 1: General
         items.add(UItem.asHeader(getString(R.string.AyuFiltersGeneralHeader)));
         items.add(UItem.asCheck(ID_ENABLE_FILTERS, getString(R.string.AyuEnableFilters))
                 .setChecked(s.getFiltersEnabled()));
@@ -134,18 +129,17 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
                 .setChecked(s.getHideRepliesToBlocked()));
         items.add(UItem.asShadow(getString(R.string.AyuFiltersGeneralInfo)));
 
-        // Section 2: Regex Rules
         items.add(UItem.asHeader(getString(R.string.AyuRegexRulesHeader)));
         items.add(UItem.asButton(ID_ADD_FILTER, R.drawable.msg_add, getString(R.string.AyuAddRegexFilter)).accent());
         if (filters != null) {
             for (int i = 0; i < filters.size(); i++) {
                 final AyuRegexFilter filter = filters.get(i);
                 final UItem filterItem = UItem.asButtonCheck(
-                        ID_FILTER_BASE + i,
+                        ID_FILTER_ITEM,
                         filter.getText(),
                         buildFilterSubtitle(filter)
                 ).setChecked(filter.getEnabled());
-                filterItem.object = filter;
+                filterItem.object = filter.getId();
                 items.add(filterItem);
             }
         }
@@ -153,7 +147,6 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
                 (filters == null || filters.isEmpty()) ? R.string.AyuRegexRulesEmpty : R.string.AyuRegexRulesHint
         )));
 
-        // Section 3: Shadow Ban
         final String shadowHeader = (shadowBanIds == null || shadowBanIds.isEmpty())
                 ? getString(R.string.AyuShadowBanHeader)
                 : formatString(R.string.AyuShadowBanHeaderCount, shadowBanIds.size());
@@ -165,9 +158,9 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
                 final String idLabel = formatString(R.string.AyuShadowBanPeerId, peerId);
                 final UItem peerItem;
                 if (!TextUtils.isEmpty(peerName)) {
-                    peerItem = UItem.asButton(ID_SHADOW_BAN_BASE + i, peerName, idLabel);
+                    peerItem = UItem.asButton(ID_SHADOW_BAN_ITEM, peerName, idLabel);
                 } else {
-                    peerItem = UItem.asButton(ID_SHADOW_BAN_BASE + i, idLabel, getString(R.string.AyuRemoveShadowBan));
+                    peerItem = UItem.asButton(ID_SHADOW_BAN_ITEM, idLabel, getString(R.string.AyuRemoveShadowBan));
                 }
                 peerItem.object = peerId;
                 items.add(peerItem);
@@ -178,7 +171,6 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
                 : getString(R.string.AyuShadowBanInfo);
         items.add(UItem.asShadow(shadowFooter));
 
-        // Section 4: Filter Backup v2
         items.add(UItem.asHeader(getString(R.string.AyuFilterBackupHeader)));
         items.add(UItem.asButton(ID_EXPORT_FILTERS_FILE, R.drawable.msg_share, getString(R.string.AyuExportFiltersFile)));
         items.add(UItem.asButton(ID_IMPORT_FILTERS_FILE, R.drawable.msg_download, getString(R.string.AyuImportFiltersFile)));
@@ -193,74 +185,91 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
         switch (item.id) {
             case ID_ENABLE_FILTERS:
                 AyuConfig.setFiltersEnabled(!s.getFiltersEnabled());
-                AyuFilterController.getInstance(currentAccount).reload();
-                refreshList();
+                AyuFilterController.getInstance(currentAccount).notifySettingsChanged();
                 return;
             case ID_FILTERS_IN_CHATS:
                 AyuConfig.setFiltersEnabledInChats(!s.getFiltersEnabledInChats());
-                AyuFilterController.getInstance(currentAccount).reload();
-                refreshList();
+                AyuFilterController.getInstance(currentAccount).notifySettingsChanged();
                 return;
             case ID_HIDE_FROM_BLOCKED:
                 AyuConfig.setHideFromBlocked(!s.getHideFromBlocked());
-                AyuFilterController.getInstance(currentAccount).reload();
-                refreshList();
+                AyuFilterController.getInstance(currentAccount).notifySettingsChanged();
                 return;
             case ID_HIDE_REPLIES_TO_BLOCKED:
                 AyuConfig.setHideRepliesToBlocked(!s.getHideRepliesToBlocked());
-                AyuFilterController.getInstance(currentAccount).reload();
-                refreshList();
+                AyuFilterController.getInstance(currentAccount).notifySettingsChanged();
                 return;
             case ID_ADD_FILTER:
-                AyuFilterEditorDialog.showAddOrEditDialog(this, currentAccount, null, null, null, this::refreshList);
+                AyuFilterEditorDialog.showAddOrEditDialog(this, currentAccount, null, null, null, null);
                 return;
             case ID_EXPORT_FILTERS_FILE:
-                launchExportFiltersPicker();
+                AyuBackupUiHelper.launchExportFiltersPicker(this);
                 return;
             case ID_IMPORT_FILTERS_FILE:
-                launchImportFiltersPicker();
+                AyuBackupUiHelper.launchImportFiltersPicker(this);
                 return;
             case ID_COPY_FILTERS_JSON:
-                copyFiltersJsonToClipboard();
+                AyuBackupUiHelper.copyFiltersJsonToClipboard(this, currentAccount);
                 return;
             case ID_PASTE_FILTERS_JSON:
-                pasteAndImportFiltersJson();
+                AyuBackupUiHelper.pasteAndImportFiltersJson(this, currentAccount, null);
                 return;
-        }
-
-        if (item.object instanceof AyuRegexFilter) {
-            final AyuRegexFilter filter = (AyuRegexFilter) item.object;
-            final boolean tappedSwitch = LocaleController.isRTL
-                    ? x <= dp(76)
-                    : x >= view.getMeasuredWidth() - dp(76);
-            if (tappedSwitch) {
-                quickToggleFilter(filter);
-            } else {
-                AyuFilterEditorDialog.showAddOrEditDialog(
-                        this,
-                        currentAccount,
-                        filter,
-                        filter.getDialogId(),
-                        null,
-                        this::refreshList
-                );
-            }
-        } else if (item.object instanceof Long) {
-            final long peerId = (Long) item.object;
-            showRemoveShadowBanConfirmDialog(peerId);
+            case ID_FILTER_ITEM:
+                if (item.object instanceof String) {
+                    final AyuRegexFilter filter = findFilterById((String) item.object);
+                    if (filter == null) {
+                        return;
+                    }
+                    final boolean tappedSwitch = LocaleController.isRTL
+                            ? x <= dp(76)
+                            : x >= view.getMeasuredWidth() - dp(76);
+                    if (tappedSwitch) {
+                        quickToggleFilter(filter);
+                    } else {
+                        AyuFilterEditorDialog.showAddOrEditDialog(
+                                this,
+                                currentAccount,
+                                filter,
+                                filter.getDialogId(),
+                                null,
+                                null
+                        );
+                    }
+                }
+                return;
+            case ID_SHADOW_BAN_ITEM:
+                if (item.object instanceof Long) {
+                    showRemoveShadowBanConfirmDialog((Long) item.object);
+                }
+                return;
         }
     }
 
     @Override
     protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
-        if (item.object instanceof AyuRegexFilter) {
-            quickToggleFilter((AyuRegexFilter) item.object);
-            return true;
+        if (item.id == ID_FILTER_ITEM && item.object instanceof String) {
+            final AyuRegexFilter filter = findFilterById((String) item.object);
+            if (filter != null) {
+                quickToggleFilter(filter);
+                return true;
+            }
         }
         return false;
     }
 
-    private void quickToggleFilter(AyuRegexFilter filter) {
+    @Nullable
+    private AyuRegexFilter findFilterById(@NonNull String filterId) {
+        final List<AyuRegexFilter> filters = AyuFilterController.getInstance(currentAccount).getAllFilters();
+        for (int i = 0, n = filters.size(); i < n; i++) {
+            final AyuRegexFilter filter = filters.get(i);
+            if (filterId.equals(filter.getId())) {
+                return filter;
+            }
+        }
+        return null;
+    }
+
+    private void quickToggleFilter(@NonNull AyuRegexFilter filter) {
         final boolean nextEnabled = !filter.getEnabled();
         final AyuRegexFilter updated = new AyuRegexFilter(
                 filter.getId(),
@@ -270,24 +279,32 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
                 filter.getCaseInsensitive(),
                 filter.getDialogId()
         );
-        AyuFilterController.getInstance(currentAccount).saveFilter(updated);
-        refreshList();
-        if (getFragmentView() != null) {
-            BulletinFactory.of(this)
-                    .createSimpleBulletin(
-                            R.raw.info,
-                            getString(nextEnabled ? R.string.AyuFilterEnabledToast : R.string.AyuFilterDisabledToast)
-                    )
-                    .show();
-        }
+        final WeakReference<AyuFiltersSettingsActivity> ref = new WeakReference<>(this);
+        AyuFilterController.getInstance(currentAccount).saveFilterAsync(updated, () -> {
+            final AyuFiltersSettingsActivity act = ref.get();
+            if (act != null && !act.isFinishing() && !act.isFinished && act.getFragmentView() != null) {
+                BulletinFactory.of(act)
+                        .createSimpleBulletin(
+                                R.raw.info,
+                                getString(nextEnabled ? R.string.AyuFilterEnabledToast : R.string.AyuFilterDisabledToast)
+                        )
+                        .show();
+            }
+        });
     }
 
-    private String buildFilterSubtitle(AyuRegexFilter filter) {
+    private String buildFilterSubtitle(@NonNull AyuRegexFilter filter) {
         final StringBuilder sb = new StringBuilder();
         if (filter.getDialogId() == null) {
             sb.append(getString(R.string.AyuFilterScopeGlobal));
         } else {
-            sb.append(formatString(R.string.AyuFilterScopeChat, filter.getDialogId()));
+            final long dialogId = filter.getDialogId();
+            final String peerName = resolvePeerName(dialogId);
+            if (!TextUtils.isEmpty(peerName)) {
+                sb.append(peerName);
+            } else {
+                sb.append(formatString(R.string.AyuFilterScopeChat, dialogId));
+            }
         }
         if (filter.getCaseInsensitive()) {
             sb.append(" · ").append(getString(R.string.AyuFilterFlagCI));
@@ -295,12 +312,10 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
         if (filter.getReversed()) {
             sb.append(" · ").append(getString(R.string.AyuFilterFlagRev));
         }
-        if (!filter.getEnabled()) {
-            sb.append(" · ").append(getString(R.string.AyuFilterFlagDisabled));
-        }
         return sb.toString();
     }
 
+    @Nullable
     private String resolvePeerName(long peerId) {
         final MessagesController mc = MessagesController.getInstance(currentAccount);
         if (peerId > 0) {
@@ -322,7 +337,7 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
 
     private void showRemoveShadowBanConfirmDialog(long peerId) {
         final Context context = getParentActivity();
-        if (context == null) {
+        if (context == null || isFinishing() || isFinished) {
             return;
         }
         final String resolved = resolvePeerName(peerId);
@@ -334,11 +349,10 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
         builder.setTitle(getString(R.string.AyuShadowBanRemoveConfirmTitle));
         builder.setMessage(formatString(R.string.AyuShadowBanRemoveConfirmBody, label));
         builder.setPositiveButton(getString(R.string.AyuRemoveShadowBan), (dialog, which) -> {
-            if (AyuConfig.getSettings().getShadowBanIds().contains(peerId)) {
+            if (AyuConfig.getSettings().getShadowBanIdSet().contains(peerId)) {
                 AyuFilterController.getInstance(currentAccount).toggleShadowBan(peerId);
             }
-            refreshList();
-            if (getFragmentView() != null) {
+            if (!isFinishing() && !isFinished && getFragmentView() != null) {
                 BulletinFactory.of(this)
                         .createSimpleBulletin(R.raw.info, getString(R.string.AyuShadowBanRemoved))
                         .show();
@@ -346,158 +360,13 @@ public class AyuFiltersSettingsActivity extends UniversalFragment implements Not
         });
         builder.setNegativeButton(getString(R.string.Cancel), null);
         final AlertDialog dialog = builder.create();
-        showDialog(dialog);
-        dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
-    }
-
-    private void launchExportFiltersPicker() {
-        try {
-            startActivityForResult(
-                    AyuBackupSettingsActivity.createExportDocumentIntent(AyuBackupSettingsActivity.FILTERS_BACKUP_FILENAME),
-                    AyuBackupSettingsActivity.REQUEST_EXPORT_FILTERS
-            );
-        } catch (Throwable t) {
-            FileLog.e(t);
-            showErrorBulletin(formatString(R.string.AyuBackupExportFailed, safeErrorMessage(t)));
+        if (showDialog(dialog) != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
         }
-    }
-
-    private void launchImportFiltersPicker() {
-        try {
-            startActivityForResult(
-                    AyuBackupSettingsActivity.createImportDocumentIntent(),
-                    AyuBackupSettingsActivity.REQUEST_IMPORT_FILTERS
-            );
-        } catch (Throwable t) {
-            FileLog.e(t);
-            showErrorBulletin(formatString(R.string.AyuFiltersImportFailed, safeErrorMessage(t)));
-        }
-    }
-
-    private void copyFiltersJsonToClipboard() {
-        Utilities.globalQueue.postRunnable(() -> {
-            try {
-                final String json = AyuFilterController.getInstance(currentAccount).exportFiltersBackupJson();
-                AndroidUtilities.runOnUIThread(() -> {
-                    AndroidUtilities.addToClipboard(json);
-                    if (getFragmentView() != null) {
-                        BulletinFactory.of(this)
-                                .createCopyBulletin(getString(R.string.AyuFiltersCopied))
-                                .show();
-                    }
-                });
-            } catch (Throwable t) {
-                FileLog.e(t);
-                AndroidUtilities.runOnUIThread(() ->
-                        showErrorBulletin(formatString(R.string.AyuBackupExportFailed, safeErrorMessage(t))));
-            }
-        });
-    }
-
-    private void pasteAndImportFiltersJson() {
-        final Context context = getParentActivity();
-        if (context == null) {
-            return;
-        }
-        final String clipboardText = AyuBackupSettingsActivity.readClipboardText(context);
-        if (TextUtils.isEmpty(clipboardText)) {
-            showErrorBulletin(getString(R.string.AyuClipboardEmpty));
-            return;
-        }
-        importFiltersJsonAsync(clipboardText);
     }
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-            return;
-        }
-        final Context activity = getParentActivity();
-        if (activity == null) {
-            return;
-        }
-        final Context appContext = activity.getApplicationContext();
-        final Uri uri = data.getData();
-
-        if (requestCode == AyuBackupSettingsActivity.REQUEST_EXPORT_FILTERS) {
-            Utilities.globalQueue.postRunnable(() -> {
-                try {
-                    final String json = AyuFilterController.getInstance(currentAccount).exportFiltersBackupJson();
-                    AyuBackupSettingsActivity.writeUriUtf8(appContext, uri, json);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (getFragmentView() != null) {
-                            BulletinFactory.of(this)
-                                    .createSuccessBulletin(getString(R.string.AyuFiltersExported))
-                                    .show();
-                        }
-                    });
-                } catch (Throwable t) {
-                    FileLog.e(t);
-                    AndroidUtilities.runOnUIThread(() ->
-                            showErrorBulletin(formatString(R.string.AyuBackupExportFailed, safeErrorMessage(t))));
-                }
-            });
-        } else if (requestCode == AyuBackupSettingsActivity.REQUEST_IMPORT_FILTERS) {
-            Utilities.globalQueue.postRunnable(() -> {
-                try {
-                    final String json = AyuBackupSettingsActivity.readUriBoundedUtf8(appContext, uri);
-                    final AyuFilterImportResult result = AyuFilterController.getInstance(currentAccount).importFiltersBackupJson(json);
-                    AndroidUtilities.runOnUIThread(() -> handleFilterImportResult(result));
-                } catch (AyuBackupSettingsActivity.FileTooLargeException e) {
-                    AndroidUtilities.runOnUIThread(() ->
-                            showErrorBulletin(getString(R.string.AyuBackupFileTooLarge)));
-                } catch (Throwable t) {
-                    FileLog.e(t);
-                    AndroidUtilities.runOnUIThread(() ->
-                            showErrorBulletin(formatString(R.string.AyuFiltersImportFailed, safeErrorMessage(t))));
-                }
-            });
-        }
-    }
-
-    private void importFiltersJsonAsync(String json) {
-        Utilities.globalQueue.postRunnable(() -> {
-            try {
-                if (json.getBytes(StandardCharsets.UTF_8).length > AyuBackupCodec.MAX_IMPORT_BYTES) {
-                    AndroidUtilities.runOnUIThread(() ->
-                            showErrorBulletin(getString(R.string.AyuBackupFileTooLarge)));
-                    return;
-                }
-                final AyuFilterImportResult result = AyuFilterController.getInstance(currentAccount).importFiltersBackupJson(json);
-                AndroidUtilities.runOnUIThread(() -> handleFilterImportResult(result));
-            } catch (Throwable t) {
-                FileLog.e(t);
-                AndroidUtilities.runOnUIThread(() ->
-                        showErrorBulletin(formatString(R.string.AyuFiltersImportFailed, safeErrorMessage(t))));
-            }
-        });
-    }
-
-    private void handleFilterImportResult(AyuFilterImportResult result) {
-        if (result != null && result.getAccepted()) {
-            final int count = result.getBackup() != null ? result.getBackup().getFilters().size() : 0;
-            refreshList();
-            if (getFragmentView() != null) {
-                BulletinFactory.of(this)
-                        .createSuccessBulletin(formatString(R.string.AyuFiltersImported, count))
-                        .show();
-            }
-        } else {
-            final String err = result != null && !TextUtils.isEmpty(result.getError())
-                    ? result.getError()
-                    : "Invalid format";
-            showErrorBulletin(formatString(R.string.AyuFiltersImportFailed, err));
-        }
-    }
-
-    private void showErrorBulletin(String message) {
-        if (getFragmentView() != null) {
-            BulletinFactory.of(this).createErrorBulletin(message).show();
-        }
-    }
-
-    private static String safeErrorMessage(Throwable t) {
-        final String msg = t != null ? t.getMessage() : null;
-        return !TextUtils.isEmpty(msg) ? msg : "Unknown error";
+        AyuBackupUiHelper.handleFiltersActivityResult(this, currentAccount, requestCode, resultCode, data, null);
     }
 }

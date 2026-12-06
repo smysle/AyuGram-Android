@@ -71,33 +71,9 @@ public class AyuMessageRecord {
                     false
             );
             return result != null ? result : new ArrayList<>();
-        } catch (Throwable t) {
-            FileLog.e("AyuMessageRecord: failed to deserialize entities", t);
+        } catch (Exception e) {
+            FileLog.e("AyuMessageRecord: failed to deserialize entities", e);
             return new ArrayList<>();
-        } finally {
-            if (sd != null) {
-                sd.cleanup();
-            }
-        }
-    }
-
-    @Nullable
-    public TLRPC.Message deserializeMessage(long selfUserId) {
-        if (messageSerialized == null || messageSerialized.length == 0) {
-            return null;
-        }
-        SerializedData sd = null;
-        try {
-            sd = new SerializedData(messageSerialized);
-            int constructor = sd.readInt32(false);
-            TLRPC.Message msg = TLRPC.Message.TLdeserialize(sd, constructor, false);
-            if (msg != null) {
-                msg.readAttachPath(sd, selfUserId);
-            }
-            return msg;
-        } catch (Throwable t) {
-            FileLog.e("AyuMessageRecord: failed to deserialize message", t);
-            return null;
         } finally {
             if (sd != null) {
                 sd.cleanup();
@@ -115,8 +91,8 @@ public class AyuMessageRecord {
             sd = new SerializedData();
             Vector.serialize(sd, entities);
             return sd.toByteArray();
-        } catch (Throwable t) {
-            FileLog.e("AyuMessageRecord: failed to serialize entities", t);
+        } catch (Exception e) {
+            FileLog.e("AyuMessageRecord: failed to serialize entities", e);
             return null;
         } finally {
             if (sd != null) {
@@ -163,8 +139,8 @@ public class AyuMessageRecord {
             sd = new SerializedData();
             message.serializeToStream(sd);
             return sd.toByteArray();
-        } catch (Throwable t) {
-            FileLog.e("AyuMessageRecord: failed to serialize message", t);
+        } catch (Exception e) {
+            FileLog.e("AyuMessageRecord: failed to serialize message", e);
             return null;
         } finally {
             if (sd != null) {
@@ -183,8 +159,8 @@ public class AyuMessageRecord {
             sd = new SerializedData();
             object.serializeToStream(sd);
             return sd.toByteArray();
-        } catch (Throwable t) {
-            FileLog.e("AyuMessageRecord: failed to serialize TLObject", t);
+        } catch (Exception e) {
+            FileLog.e("AyuMessageRecord: failed to serialize TLObject", e);
             return null;
         } finally {
             if (sd != null) {

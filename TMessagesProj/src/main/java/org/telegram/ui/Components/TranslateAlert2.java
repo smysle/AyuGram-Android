@@ -77,8 +77,6 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextSelectionHelper;
 
-import one.ayugram.translator.AyuTranslateBridge;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -89,6 +87,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+
+import one.ayugram.translator.AyuTranslateBridge;
 
 public class TranslateAlert2 extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
 
@@ -310,7 +310,7 @@ public class TranslateAlert2 extends BottomSheet implements NotificationCenter.N
         containerView.addView(buttonView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
 
         // AyuGram: defer initial custom-provider translate by 1 UI tick so caller can attach LLM context via setAyuContextMessages()
-        if (!reqSum && reqRichMessage == null && AyuTranslateBridge.isCustomProviderActive() && reqText != null) {
+        if (shouldUseAyuCustomProvider()) {
             ayuPendingInitialTranslate = () -> {
                 ayuPendingInitialTranslate = null;
                 if (!isDismissed()) {
@@ -324,6 +324,11 @@ public class TranslateAlert2 extends BottomSheet implements NotificationCenter.N
     }
 
     // AyuGram
+    private boolean shouldUseAyuCustomProvider() {
+        return !reqSum && reqRichMessage == null && AyuTranslateBridge.isCustomProviderActive() && reqText != null;
+    }
+
+    // AyuGram
     public void setAyuContextMessages(@Nullable List<String> ctx) {
         this.ayuContextMessages = ctx;
         if (ayuPendingInitialTranslate != null) {
@@ -332,7 +337,7 @@ public class TranslateAlert2 extends BottomSheet implements NotificationCenter.N
             if (!isDismissed()) {
                 translate();
             }
-        } else if (ctx != null && !ctx.isEmpty() && AyuTranslateBridge.isCustomProviderActive() && !isDismissed()) {
+        } else if (ctx != null && !ctx.isEmpty() && shouldUseAyuCustomProvider() && !isDismissed()) {
             translate();
         }
     }
@@ -358,13 +363,13 @@ public class TranslateAlert2 extends BottomSheet implements NotificationCenter.N
             ayuPendingInitialTranslate = null;
         }
         final int translateGen = ++ayuTranslateGen;
-        if (!reqSum && reqRichMessage == null && AyuTranslateBridge.isCustomProviderActive() && reqText != null) {
+        if (shouldUseAyuCustomProvider()) {
             final TLRPC.TL_textWithEntities srcTextWithEntities = new TLRPC.TL_textWithEntities();
             srcTextWithEntities.text = reqText.toString();
             srcTextWithEntities.entities = reqMessageEntities != null ? reqMessageEntities : new ArrayList<>();
             final String fromLang = TranslateController.UNKNOWN_LANGUAGE.equals(fromLanguage) ? null : fromLanguage;
             final String toLang = toLanguage != null ? toLanguage : TranslateController.currentLanguage();
-            AyuTranslateBridge.translateText(currentAccount, reqText, reqMessageEntities, fromLang, toLang, ayuContextMessages, (res, err) -> {
+            AyuTranslateBridge.translateText(reqText, reqMessageEntities, fromLang, toLang, ayuContextMessages, (res, err, fatal) -> {
                 if (translateGen != ayuTranslateGen || isDismissed()) {
                     return;
                 }

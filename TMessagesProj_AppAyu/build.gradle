@@ -1,16 +1,22 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.telegram.build-app-plugin'
 
-def resolveAyuValue = { String key ->
+def resolveAyuValue = { String key, String envKey = key ->
     if (project.hasProperty(key)) {
         def value = project.property(key)?.toString()?.trim()
         if (value) {
             return value
         }
     }
-    def envValue = System.getenv(key)?.trim()
+    def envValue = System.getenv(envKey)?.trim()
     if (envValue) {
         return envValue
+    }
+    if (envKey != key) {
+        def fallbackEnvValue = System.getenv(key)?.trim()
+        if (fallbackEnvValue) {
+            return fallbackEnvValue
+        }
     }
     def localPropsFile = rootProject.file('local.properties')
     if (localPropsFile.exists()) {
@@ -40,7 +46,7 @@ def hasGoogleServicesJson = file("google-services.json").exists()
 boolean applyGoogleServices = !ayuFoss && hasGoogleServicesJson
 def ayuApplicationIdBase = ayuFoss ? "one.ayugram.android.foss" : "one.ayugram.android"
 
-def ayuAbisRaw = resolveAyuValue("ayuAbis")
+def ayuAbisRaw = resolveAyuValue("ayuAbis", "AYU_ABIS")
 def ayuAbis = (ayuAbisRaw ? ayuAbisRaw.split(",") : ["arm64-v8a"])
     .collect { it.trim() }
     .findAll { !it.isEmpty() }
@@ -341,6 +347,9 @@ tasks.register("verifyAyuFossManifest") {
 
         def forbiddenComponentNames = [
             "GcmPushListenerService",
+            "WearAuthListenerService",
+            "SmsReceiver",
+            "RefererReceiver",
             "FirebaseMessagingService",
             "FirebaseInstanceIdReceiver",
             "ComponentDiscoveryService",
@@ -368,6 +377,16 @@ tasks.register("verifyAyuFossManifest") {
                         forbiddenComponentPrefixes.any { name.startsWith(it) }) {
                     violations << "Forbidden <${tag}>: name='${name}'"
                 }
+            }
+        }
+
+        def forbiddenUsesLibraries = [
+            "com.google.android.maps"
+        ]
+        manifest.application.'uses-library'.each { node ->
+            def name = node.'@android:name'.text()
+            if (name in forbiddenUsesLibraries) {
+                violations << "Forbidden <uses-library>: name='${name}'"
             }
         }
 

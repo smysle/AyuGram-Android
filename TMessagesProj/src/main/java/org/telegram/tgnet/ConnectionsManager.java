@@ -53,8 +53,6 @@ import org.telegram.utils.proxy.ProxySettings;
 import org.telegram.ui.Components.VideoPlayer;
 import org.telegram.ui.LoginActivity;
 
-import one.ayugram.ghost.AyuGhostController;
-
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
@@ -83,6 +81,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLException;
+
+import one.ayugram.ghost.AyuGhostController;
+
 public class ConnectionsManager extends BaseController {
 
     public final static int ConnectionTypeGeneric = 1;
@@ -417,8 +418,11 @@ public class ConnectionsManager extends BaseController {
     public int sendRequest(final TLObject object, final RequestDelegate onComplete, final RequestDelegateTimestamp onCompleteTimestamp, final QuickAckDelegate onQuickAck, final WriteToSocketDelegate onWriteToSocket, final int flags, final int datacenterId, final int connectionType, final boolean immediate) {
         final int requestToken = lastRequestToken.getAndIncrement();
         // AyuGram
-        if (object != null && AyuGhostController.getInstance(currentAccount).isReadBypassed()) {
-            AyuGhostController.getInstance(currentAccount).markRequestBypassed(object);
+        if (object != null && (connectionType & (ConnectionTypeDownload | ConnectionTypeUpload)) == 0) {
+            AyuGhostController ghost = AyuGhostController.getInstance(currentAccount);
+            if (ghost.isReadBypassed()) {
+                ghost.markRequestBypassed(object);
+            }
         }
         Utilities.stageQueue.postRunnable(() -> {
             sendRequestInternal(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken);
@@ -431,7 +435,9 @@ public class ConnectionsManager extends BaseController {
             FileLog.d("send request " + object + " with token = " + requestToken);
         }
         // AyuGram
-        if (object != null && AyuGhostController.getInstance(currentAccount).interceptOutgoingRequest(object, onComplete, onCompleteTimestamp)) {
+        if (object != null
+                && (connectionType & (ConnectionTypeDownload | ConnectionTypeUpload)) == 0
+                && AyuGhostController.getInstance(currentAccount).interceptOutgoingRequest(object, onComplete, onCompleteTimestamp)) {
             return;
         }
         try {

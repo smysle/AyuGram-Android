@@ -13,20 +13,16 @@ import androidx.annotation.Nullable;
 import org.telegram.messenger.FileLog;
 
 import java.nio.charset.StandardCharsets;
-import java.security.InvalidKeyException;
 import java.security.Key;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.UnrecoverableKeyException;
-import java.util.Collections;
-import java.util.Set;
+import java.util.HashMap;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
-
-import one.ayugram.core.AyuBackupCodec;
 
 /**
  * Isolated local storage for sensitive AyuGram credentials (translator API keys, passcode hashes).
@@ -43,13 +39,13 @@ public final class AyuSecrets {
     private static final int KEY_SIZE_BITS = 256;
     private static final int GCM_IV_LENGTH_BYTES = 12;
     private static final int GCM_TAG_LENGTH_BITS = 128;
+    private static final String MISSING_SENTINEL = "";
 
     public static final String KEY_LLM_API_KEYS = "llmApiKeys";
     public static final String KEY_DEEPL_API_KEY = "deepLApiKey";
-    public static final String KEY_DEEPL_FREE_API_KEY = "deepLFreeApiKey";
-    public static final String KEY_GOOGLE_CLOUD_TRANS_KEY = "googleCloudTransKey";
 
     private static final Object LOCK = new Object();
+    private static final HashMap<String, String> CACHE = new HashMap<>();
     private static volatile SharedPreferences preferences;
 
     private AyuSecrets() {
@@ -59,28 +55,33 @@ public final class AyuSecrets {
         synchronized (LOCK) {
             if (preferences == null) {
                 preferences = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                CACHE.clear();
             }
         }
-    }
-
-    @NonNull
-    public static Set<String> getForbiddenBackupKeys() {
-        return Collections.unmodifiableSet(AyuBackupCodec.FORBIDDEN_SECRET_KEYS);
     }
 
     @Nullable
     public static String getSecret(@NonNull String key) {
         synchronized (LOCK) {
+            if (CACHE.containsKey(key)) {
+                String cached = CACHE.get(key);
+                return (cached == null || cached.isEmpty()) ? null : cached;
+            }
             SharedPreferences prefs = preferences;
             if (prefs == null) {
                 return null;
             }
             String stored = prefs.getString(key, null);
             if (stored == null || stored.isEmpty()) {
+                CACHE.put(key, MISSING_SENTINEL);
                 return null;
             }
             if (stored.startsWith(ENCRYPTED_PREFIX)) {
-                return decryptLocked(stored);
+                String decrypted = decryptLocked(stored);
+                if (decrypted != null) {
+                    CACHE.put(key, decrypted);
+                }
+                return decrypted;
             }
             if (stored.startsWith(PLAINTEXT_FALLBACK_PREFIX)) {
                 String plaintext = stored.substring(PLAINTEXT_FALLBACK_PREFIX.length());
@@ -88,6 +89,7 @@ public final class AyuSecrets {
                 if (encrypted != null) {
                     prefs.edit().putString(key, encrypted).apply();
                 }
+                CACHE.put(key, plaintext);
                 return plaintext;
             }
             // Legacy unprefixed plaintext entry: transparently re-encrypt on first read.
@@ -95,6 +97,7 @@ public final class AyuSecrets {
             if (encrypted != null) {
                 prefs.edit().putString(key, encrypted).apply();
             }
+            CACHE.put(key, stored);
             return stored;
         }
     }
@@ -108,20 +111,13 @@ public final class AyuSecrets {
             SharedPreferences.Editor editor = prefs.edit();
             if (value == null || value.isEmpty()) {
                 editor.remove(key);
+                CACHE.put(key, MISSING_SENTINEL);
             } else {
                 String encrypted = encryptLocked(value);
                 editor.putString(key, encrypted != null ? encrypted : (PLAINTEXT_FALLBACK_PREFIX + value));
+                CACHE.put(key, value);
             }
             editor.apply();
-        }
-    }
-
-    public static void clearAll() {
-        synchronized (LOCK) {
-            SharedPreferences prefs = preferences;
-            if (prefs != null) {
-                prefs.edit().clear().apply();
-            }
         }
     }
 
@@ -149,7 +145,7 @@ public final class AyuSecrets {
             KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
             keyStore.load(null);
             deleteAliasQuietly(keyStore);
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
         }
         return generateSecretKeyLocked();
     }
@@ -175,7 +171,7 @@ public final class AyuSecrets {
             if (keyStore.containsAlias(KEY_ALIAS)) {
                 keyStore.deleteEntry(KEY_ALIAS);
             }
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
         }
     }
 
@@ -186,7 +182,7 @@ public final class AyuSecrets {
             Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
             try {
                 cipher.init(Cipher.ENCRYPT_MODE, key);
-            } catch (InvalidKeyException e) {
+            } catch (KeyPermanentlyInvalidatedException e) {
                 FileLog.e("AyuSecrets: Keystore key invalidated during encrypt, regenerating", e);
                 key = regenerateSecretKeyLocked();
                 cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
@@ -201,8 +197,8 @@ public final class AyuSecrets {
             System.arraycopy(iv, 0, combined, 0, iv.length);
             System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
             return ENCRYPTED_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
-        } catch (Throwable t) {
-            FileLog.e("AyuSecrets: Keystore encryption failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuSecrets: Keystore encryption failed", e);
             return null;
         }
     }
@@ -228,14 +224,14 @@ public final class AyuSecrets {
                     KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
                     keyStore.load(null);
                     deleteAliasQuietly(keyStore);
-                } catch (Throwable ignored) {
+                } catch (Exception ignored) {
                 }
                 return null;
             }
             byte[] plaintext = cipher.doFinal(combined, GCM_IV_LENGTH_BYTES, combined.length - GCM_IV_LENGTH_BYTES);
             return new String(plaintext, StandardCharsets.UTF_8);
-        } catch (Throwable t) {
-            FileLog.e("AyuSecrets: Keystore decryption failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuSecrets: Keystore decryption failed", e);
             return null;
         }
     }

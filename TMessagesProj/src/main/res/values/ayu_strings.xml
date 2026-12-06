@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AyuAppName">AyuGram</string>
     <string name="AyuPreferences">AyuGram Preferences</string>
     <string name="AyuGhostMode">Ghost Mode</string>
     <string name="AyuSpySettings">Message History &amp; Anti-Recall</string>
@@ -23,11 +22,8 @@
     <string name="AyuSpySummaryDeletedOnly">Saving deleted messages</string>
     <string name="AyuSpySummaryEditsOnly">Saving edit history</string>
     <string name="AyuSpySummaryOff">Disabled</string>
-    <string name="AyuQuickUiSection">Quick Actions</string>
     <string name="AyuShowGhostToggleInMenu">Show Ghost Mode Toggle in Menu</string>
     <string name="AyuSettingsFooter">AyuGram Android · Core Spec v1</string>
-    <string name="AyuGhostModeEnabledToast">Ghost Mode enabled</string>
-    <string name="AyuGhostModeDisabledToast">Ghost Mode disabled</string>
 
     <!-- Ghost Mode Settings -->
     <string name="AyuUseGlobalGhostMode">Use Global Ghost Mode</string>
@@ -92,7 +88,7 @@
     <string name="AyuMediaMessagePlaceholder">[Media message]</string>
     <string name="AyuMediaMessageWithType">[Media: %1$s]</string>
     <string name="AyuTextCopied">Text copied to clipboard</string>
-    <string name="AyuLoading">Loading...</string>
+    <string name="AyuLoading">Loading…</string>
 
     <!-- Chat Filter Hooks & Quick Actions -->
     <string name="AyuFilteredMessagePill">Filtered message · Tap to reveal</string>
@@ -104,7 +100,7 @@
     <string name="AyuShadowBanAdded">Added to Shadow Ban</string>
     <string name="AyuShadowBanRemoved">Removed from Shadow Ban</string>
 
-    <!-- Main Settings Hub (M2) -->
+    <!-- Main Settings Hub Summaries -->
     <string name="AyuTranslatorSettings">Translator</string>
     <string name="AyuFiltersSummaryOnOne">On · 1 rule</string>
     <string name="AyuFiltersSummaryOn">On · %1$d rules</string>
@@ -145,7 +141,6 @@
     <string name="AyuFilterScopeChat">Chat %1$d</string>
     <string name="AyuFilterFlagCI">CI</string>
     <string name="AyuFilterFlagRev">Rev</string>
-    <string name="AyuFilterFlagDisabled">Disabled</string>
     <string name="AyuFilterEnabledToast">Filter enabled</string>
     <string name="AyuFilterDisabledToast">Filter disabled</string>
     <string name="AyuShadowBanHeader">Shadow Ban</string>
@@ -200,7 +195,7 @@
     <string name="AyuLlmModel">Model</string>
     <string name="AyuLlmModelHint">gpt-4.1-mini</string>
     <string name="AyuLlmFetchModels">Fetch Available Models</string>
-    <string name="AyuLlmFetchingModels">Fetching models...</string>
+    <string name="AyuLlmFetchingModels">Fetching models…</string>
     <string name="AyuLlmSelectModelTitle">Select Model</string>
     <string name="AyuLlmNoModelsFound">No models returned by endpoint</string>
     <string name="AyuLlmFetchModelsFailed">Failed to fetch models: %1$s</string>
@@ -215,7 +210,7 @@
     <string name="AyuLlmInfo">Multiple LLM API keys are rotated in round-robin order. API keys are encrypted in Android Keystore and never exported.</string>
     <string name="AyuTranslatorTestHeader">Connection Test</string>
     <string name="AyuTestTranslation">Test Translation</string>
-    <string name="AyuTestingTranslation">Testing translation...</string>
+    <string name="AyuTestingTranslation">Testing translation…</string>
     <string name="AyuTestTranslationSuccessTitle">Translation Succeeded</string>
     <string name="AyuTestTranslationResult">Input: \"Hello\"\nResult: %1$s</string>
     <string name="AyuTestTranslationFailedTitle">Translation Failed</string>
@@ -261,6 +256,9 @@
     <string name="AyuBackupImportFailed">Import failed: %1$s</string>
     <string name="AyuBackupExportFailed">Export failed: %1$s</string>
     <string name="AyuBackupFileTooLarge">File exceeds the 5 MiB limit</string>
+    <string name="AyuBackupInvalidFormat">Invalid format</string>
+    <string name="AyuBackupOpenInputFailed">Unable to open input stream</string>
+    <string name="AyuBackupOpenOutputFailed">Unable to open output stream</string>
     <string name="AyuClipboardEmpty">Clipboard is empty</string>
     <string name="AyuBackupDangerHeader">Reset</string>
     <string name="AyuResetAllSettings">Reset All Settings to Defaults</string>
@@ -269,7 +267,7 @@
     <string name="AyuSettingsResetDone">All settings reset to defaults</string>
     <string name="AyuBackupSecurityFooter">For your security, the 10 sensitive API key and secret fields (such as LLM API keys, DeepL keys, and passcode hashes) are never exported or imported and remain safely isolated in Android Keystore.</string>
 
-    <!-- Appearance & General (M3) -->
+    <!-- Appearance & General -->
     <string name="AyuAppearanceSettings">Appearance &amp; General</string>
     <string name="AyuAppearanceSummary">App icon · QoL · Privacy</string>
     <string name="AyuAppearanceSummaryStreamerOn">Streamer Mode ON</string>

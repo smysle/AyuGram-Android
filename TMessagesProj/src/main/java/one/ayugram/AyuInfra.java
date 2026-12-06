@@ -8,6 +8,7 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 
 import one.ayugram.data.AyuHistoryDatabase;
+import one.ayugram.filters.AyuFilterController;
 import one.ayugram.polish.AyuAppIconBridge;
 
 /**
@@ -29,13 +30,18 @@ public final class AyuInfra {
         AyuConfig.init(appContext);
         try {
             AyuAppIconBridge.reconcileLauncherIconOnStartup();
-        } catch (Throwable t) {
-            FileLog.e("AyuInfra: failed to reconcile launcher icon", t);
+        } catch (Exception e) {
+            FileLog.e("AyuInfra: failed to reconcile launcher icon", e);
         }
         try {
             AyuHistoryDatabase.init(appContext);
-        } catch (Throwable t) {
-            FileLog.e("AyuInfra: failed to initialize AyuHistoryDatabase", t);
+        } catch (Exception e) {
+            FileLog.e("AyuInfra: failed to initialize AyuHistoryDatabase", e);
+        }
+        try {
+            AyuFilterController.warmUpAsync();
+        } catch (Exception e) {
+            FileLog.e("AyuInfra: failed to warm up AyuFilterController", e);
         }
         initialized = true;
         if (BuildVars.LOGS_ENABLED) {

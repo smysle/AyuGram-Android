@@ -118,12 +118,6 @@ import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
-
-import one.ayugram.AyuConfig;
-import one.ayugram.ghost.AyuGhostController;
-import one.ayugram.polish.AyuStreamerController;
-import one.ayugram.ui.AyuAppearanceSettingsActivity;
-import one.ayugram.ui.AyuGhostSettingsActivity;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
@@ -291,6 +285,12 @@ import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.android.util.ClickHelper;
 import me.vkryl.core.BitwiseUtils;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.ghost.AyuGhostController;
+import one.ayugram.polish.AyuStreamerController;
+import one.ayugram.ui.AyuAppearanceSettingsActivity;
+import one.ayugram.ui.AyuGhostSettingsActivity;
 
 public class DialogsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, FloatingDebugProvider, FactorAnimator.Target, MainTabsActivity.TabFragmentDelegate {
     private final int ADDITIONAL_LIST_HEIGHT_DP = Build.VERSION.SDK_INT >= 31 ? 48 : 0;
@@ -2867,6 +2867,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             observersGroup.addGlobal(NotificationCenter.ayuGhostModeChanged);
             observersGroup.addGlobal(NotificationCenter.ayuStreamerModeChanged);
             observersGroup.addGlobal(NotificationCenter.ayuAppearanceSettingsChanged);
+            observersGroup.addGlobal(NotificationCenter.ayuFiltersUpdated);
         }
         observersGroup
             .add(NotificationCenter.messagesDeleted)
@@ -10920,6 +10921,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 filterTabsView.checkTabsCounter();
             }
             updateVisibleRows(0);
+        } else if (id == NotificationCenter.ayuFiltersUpdated) {
+            // AyuGram
+            updateVisibleRows(0);
         } else if (id == NotificationCenter.needReloadRecentDialogsSearch) {
             if (searchViewPager != null && searchViewPager.dialogsSearchAdapter != null) {
                 searchViewPager.dialogsSearchAdapter.loadRecentSearch();
@@ -14603,6 +14607,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         actionBar.setPopupItemsColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), true, true);
                         actionBar.setPopupItemsSelectorColor(getThemedColor(Theme.key_dialogButtonSelector), true);
                         actionBar.updateColors();
+                        // AyuGram
+                        checkUi_itemGhostVisibility();
+                        checkUi_itemStreamerVisibility();
                     }
                     if (statusDrawable != null) {
                         updateStatusColors();

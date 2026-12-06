@@ -1,29 +1,17 @@
 package one.ayugram.ui;
 
-import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
-import android.graphics.Typeface;
-import android.text.Editable;
 import android.text.InputType;
-import android.text.TextWatcher;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
-import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.NotificationsCheckCell;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.EditTextBoldCursor;
-import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -101,7 +89,6 @@ public class AyuUrlHygieneSettingsActivity extends UniversalFragment {
         final AyuSettingsModel s = AyuConfig.getSettings();
         final List<LinkPreviewRule> rules = s.getLinkPreviewRules();
 
-        // Section 1: Link Protection
         items.add(UItem.asHeader(getString(R.string.AyuLinkProtectionHeader)));
         items.add(UItem.asCheck(ID_STRIP_TRACKING, getString(R.string.AyuStripUrlTrackingParams))
                 .setChecked(s.getStripUrlTrackingParams()));
@@ -111,7 +98,6 @@ public class AyuUrlHygieneSettingsActivity extends UniversalFragment {
                 .setChecked(s.getDisableOpenLinkWarning()));
         items.add(UItem.asShadow(getString(R.string.AyuLinkProtectionInfo)));
 
-        // Section 2: Link Preview Rules
         items.add(UItem.asHeader(getString(R.string.AyuLinkPreviewRulesHeader)));
         if (rules != null) {
             for (int i = 0; i < rules.size(); i++) {
@@ -184,100 +170,44 @@ public class AyuUrlHygieneSettingsActivity extends UniversalFragment {
     }
 
     private void showEditRulesTextDialog() {
-        final Context context = getParentActivity();
-        if (context == null) {
-            return;
-        }
         final List<LinkPreviewRule> rules = AyuConfig.getSettings().getLinkPreviewRules();
-        final String formatted = AyuUrlHygiene.formatLinkPreviewRules(rules != null ? rules : AyuUrlHygiene.DEFAULT_LINK_PREVIEW_RULES);
-
-        final LinearLayout container = new LinearLayout(context);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(24), dp(8), dp(24), dp(4));
-
-        final EditTextBoldCursor editText = new EditTextBoldCursor(context);
-        editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        editText.setTypeface(Typeface.MONOSPACE);
-        editText.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, getResourceProvider()));
-        editText.setHintColor(Theme.getColor(Theme.key_dialogTextHint, getResourceProvider()));
-        editText.setHintText(getString(R.string.AyuEditRulesTextHint));
-        editText.setLineColors(
-                Theme.getColor(Theme.key_dialogInputField, getResourceProvider()),
-                Theme.getColor(Theme.key_dialogInputFieldActivated, getResourceProvider()),
-                Theme.getColor(Theme.key_text_RedBold, getResourceProvider())
+        final String formatted = AyuUrlHygiene.formatLinkPreviewRules(
+                rules != null ? rules : AyuUrlHygiene.DEFAULT_LINK_PREVIEW_RULES
         );
-        editText.setCursorColor(Theme.getColor(Theme.key_dialogTextBlack, getResourceProvider()));
-        editText.setCursorSize(dp(18));
-        editText.setCursorWidth(1.5f);
-        editText.setSingleLine(false);
-        editText.setMinLines(5);
-        editText.setMaxLines(12);
-        editText.setGravity(Gravity.START | Gravity.TOP);
-        editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        editText.setText(formatted);
-        if (editText.getText() != null) {
-            editText.setSelection(editText.getText().length());
-        }
-        container.addView(editText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        final TextView errorView = new TextView(context);
-        errorView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        errorView.setTextColor(Theme.getColor(Theme.key_text_RedRegular, getResourceProvider()));
-        errorView.setVisibility(View.GONE);
-        container.addView(errorView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 0));
-
-        editText.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                if (errorView.getVisibility() == View.VISIBLE) {
-                    errorView.setVisibility(View.GONE);
+        AyuUiDialogs.showValidatedTextInputDialog(
+                this,
+                getString(R.string.AyuEditRulesTextTitle),
+                getString(R.string.AyuEditRulesTextHint),
+                formatted,
+                true,
+                true,
+                5,
+                12,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+                null,
+                null,
+                null,
+                text -> {
+                    final LinkPreviewRulesParseResult parsed = AyuUrlHygiene.parseLinkPreviewRules(text);
+                    if (!parsed.getValid()) {
+                        return formatString(R.string.AyuRulesParseErrorLine, parsed.getErrorLine());
+                    }
+                    AyuConfig.setLinkPreviewRules(parsed.getRules());
+                    refreshList();
+                    if (!isFinishing() && !isFinished && getFragmentView() != null) {
+                        BulletinFactory.of(this)
+                                .createSuccessBulletin(getString(R.string.AyuRulesSaved))
+                                .show();
+                    }
+                    return null;
                 }
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
-
-        final AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
-        builder.setTitle(getString(R.string.AyuEditRulesTextTitle));
-        builder.setView(container);
-        builder.setPositiveButton(getString(R.string.Save), (dialog, which) -> {
-            final String text = editText.getText() != null ? editText.getText().toString() : "";
-            final LinkPreviewRulesParseResult parsed = AyuUrlHygiene.parseLinkPreviewRules(text);
-            if (!parsed.getValid()) {
-                errorView.setText(formatString(R.string.AyuRulesParseErrorLine, parsed.getErrorLine()));
-                errorView.setVisibility(View.VISIBLE);
-                AndroidUtilities.shakeView(editText);
-                return;
-            }
-            AyuConfig.setLinkPreviewRules(parsed.getRules());
-            dialog.dismiss();
-            refreshList();
-            if (getFragmentView() != null) {
-                BulletinFactory.of(this)
-                        .createSuccessBulletin(getString(R.string.AyuRulesSaved))
-                        .show();
-            }
-        });
-        builder.setNegativeButton(getString(R.string.Cancel), (dialog, which) -> dialog.dismiss());
-
-        final AlertDialog alertDialog = builder.create();
-        alertDialog.setDismissDialogByButtons(false);
-        alertDialog.setOnShowListener(d -> {
-            editText.requestFocus();
-            AndroidUtilities.showKeyboard(editText);
-        });
-        showDialog(alertDialog);
+        );
     }
 
     private void showResetDefaultRulesConfirmDialog() {
         final Context context = getParentActivity();
-        if (context == null) {
+        if (context == null || isFinishing() || isFinished) {
             return;
         }
         final AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
@@ -286,7 +216,7 @@ public class AyuUrlHygieneSettingsActivity extends UniversalFragment {
         builder.setPositiveButton(getString(R.string.Reset), (dialog, which) -> {
             AyuConfig.setLinkPreviewRules(AyuUrlHygiene.DEFAULT_LINK_PREVIEW_RULES);
             refreshList();
-            if (getFragmentView() != null) {
+            if (!isFinishing() && !isFinished && getFragmentView() != null) {
                 BulletinFactory.of(this)
                         .createSuccessBulletin(getString(R.string.AyuRulesResetDone))
                         .show();
@@ -294,7 +224,8 @@ public class AyuUrlHygieneSettingsActivity extends UniversalFragment {
         });
         builder.setNegativeButton(getString(R.string.Cancel), null);
         final AlertDialog dialog = builder.create();
-        showDialog(dialog);
-        dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        if (showDialog(dialog) != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        }
     }
 }

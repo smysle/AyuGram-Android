@@ -32,6 +32,7 @@ import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import one.ayugram.AyuConfig;
 import one.ayugram.core.AyuGhostAccountSettings;
@@ -48,13 +49,30 @@ public final class AyuGhostController {
     private static final String GHOST_ERROR_TEXT = "AYU_GHOST";
     private static final int GHOST_ERROR_CODE = -1;
 
-    private static final AyuGhostController[] INSTANCES = new AyuGhostController[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final AtomicReferenceArray<AyuGhostController> INSTANCES =
+            new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+
+    private static final class CachedAccountKey {
+        final long userId;
+        final String key;
+
+        CachedAccountKey(long userId, @NonNull String key) {
+            this.userId = userId;
+            this.key = key;
+        }
+    }
 
     private final int currentAccount;
+    private volatile CachedAccountKey cachedAccountKey = new CachedAccountKey(0L, "0");
 
     // Re-entrant read bypass depth on caller thread, paired with a FIFO stageQueue barrier so
     // async read tasks posted by MessagesController.markDialogAsRead inherit the bypass safely.
-    private final ThreadLocal<Integer> readBypassDepth = ThreadLocal.withInitial(() -> 0);
+    private final ThreadLocal<Integer> readBypassDepth = new ThreadLocal<Integer>() {
+        @Override
+        protected Integer initialValue() {
+            return 0;
+        }
+    };
     private int stageQueueBypassDepth = 0;
 
     // Synchronized identity-based set for requests marked bypassed across thread hops.
@@ -85,13 +103,13 @@ public final class AyuGhostController {
         if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
             account = 0;
         }
-        AyuGhostController instance = INSTANCES[account];
+        AyuGhostController instance = INSTANCES.get(account);
         if (instance == null) {
             synchronized (AyuGhostController.class) {
-                instance = INSTANCES[account];
+                instance = INSTANCES.get(account);
                 if (instance == null) {
                     instance = new AyuGhostController(account);
-                    INSTANCES[account] = instance;
+                    INSTANCES.set(account, instance);
                 }
             }
         }
@@ -99,19 +117,20 @@ public final class AyuGhostController {
     }
 
     @NonNull
-    public static String getAccountKey(int currentAccount) {
-        int account = (currentAccount >= 0 && currentAccount < UserConfig.MAX_ACCOUNT_COUNT)
-                ? currentAccount
-                : UserConfig.selectedAccount;
-        if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
-            account = 0;
+    private String getCachedAccountKey() {
+        long uid = UserConfig.getInstance(currentAccount).getClientUserId();
+        CachedAccountKey cached = cachedAccountKey;
+        if (cached.userId == uid) {
+            return cached.key;
         }
-        return String.valueOf(UserConfig.getInstance(account).getClientUserId());
+        String key = String.valueOf(uid);
+        cachedAccountKey = new CachedAccountKey(uid, key);
+        return key;
     }
 
     @NonNull
     public AyuGhostAccountSettings getAccountSettings() {
-        return AyuConfig.getGhostAccountSettings(getAccountKey(currentAccount));
+        return AyuConfig.getGhostAccountSettings(getCachedAccountKey());
     }
 
     public boolean isGhostModeActive() {
@@ -130,10 +149,6 @@ public final class AyuGhostController {
         return getAccountSettings().getSendReadStories();
     }
 
-    public boolean shouldSendOnlinePackets() {
-        return getAccountSettings().getSendOnlinePackets();
-    }
-
     public boolean shouldSendUploadProgress() {
         return getAccountSettings().getSendUploadProgress();
     }
@@ -150,14 +165,10 @@ public final class AyuGhostController {
         return getAccountSettings().isUseScheduledMessages();
     }
 
-    public boolean shouldSendWithoutSound() {
-        return getAccountSettings().shouldSendWithoutSound();
-    }
-
     public void setGhostModeEnabled(boolean enabled) {
         AyuGhostAccountSettings prev = getAccountSettings();
         AyuGhostAccountSettings updated = prev.withGhostModeEnabled(enabled);
-        AyuConfig.updateGhostAccountSettings(getAccountKey(currentAccount), updated);
+        AyuConfig.updateGhostAccountSettings(getCachedAccountKey(), updated);
         if (enabled && updated.getSendOfflinePacketAfterOnline()) {
             scheduleOfflinePacket();
         } else if (!updated.getSendOfflinePacketAfterOnline()) {
@@ -172,7 +183,7 @@ public final class AyuGhostController {
 
     public void updateAccountSettings(@NonNull AyuGhostAccountSettings settings) {
         AyuGhostAccountSettings prev = getAccountSettings();
-        AyuConfig.updateGhostAccountSettings(getAccountKey(currentAccount), settings);
+        AyuConfig.updateGhostAccountSettings(getCachedAccountKey(), settings);
         boolean prevOffline = prev.getSendOfflinePacketAfterOnline();
         boolean nextOffline = settings.getSendOfflinePacketAfterOnline();
         if (prevOffline != nextOffline) {
@@ -232,7 +243,15 @@ public final class AyuGhostController {
         return Thread.currentThread() == Utilities.stageQueue && stageQueueBypassDepth > 0;
     }
 
+    private static boolean isReadBypassKind(@NonNull GhostRequestKind kind) {
+        return kind == GhostRequestKind.READ_HISTORY
+                || kind == GhostRequestKind.READ_MESSAGE_CONTENTS;
+    }
+
     public void markRequestBypassed(@NonNull TLObject request) {
+        if (!isReadBypassKind(classifyRequest(request))) {
+            return;
+        }
         synchronized (bypassedRequests) {
             bypassedRequests.add(request);
         }
@@ -249,10 +268,11 @@ public final class AyuGhostController {
             @Nullable RequestDelegate onComplete,
             @Nullable RequestDelegateTimestamp onCompleteTimestamp
     ) {
-        final boolean isBypassed = consumeBypassedRequest(request) || isReadBypassed();
+        final boolean bypassed = consumeBypassedRequest(request);
         final GhostRequestKind kind = classifyRequest(request);
+        final boolean effectiveBypass = isReadBypassKind(kind) && (bypassed || isReadBypassed());
         final AyuGhostAccountSettings settings = getAccountSettings();
-        final GhostDecision decision = AyuGhostPolicy.evaluateRequest(settings, kind, isBypassed, false);
+        final GhostDecision decision = AyuGhostPolicy.evaluateRequest(settings, kind, effectiveBypass, false);
 
         switch (decision) {
             case BLOCK_WITH_ERROR:
@@ -273,7 +293,7 @@ public final class AyuGhostController {
                 return false;
             case ALLOW:
             default:
-                if (settings.getSendOfflinePacketAfterOnline() && isOnlineTriggeringRequest(request, kind, isBypassed)) {
+                if (settings.getSendOfflinePacketAfterOnline() && isOnlineTriggeringRequest(request, kind, effectiveBypass)) {
                     scheduleOfflinePacket();
                 }
                 return false;
@@ -395,8 +415,8 @@ public final class AyuGhostController {
                 } else if (onCompleteTimestamp != null) {
                     onCompleteTimestamp.run(response, error, 0L);
                 }
-            } catch (Throwable t) {
-                FileLog.e(t);
+            } catch (Exception e) {
+                FileLog.e(e);
             }
         });
     }
@@ -453,9 +473,12 @@ public final class AyuGhostController {
 
         final TL_account.updateStatus req = new TL_account.updateStatus();
         req.offline = true;
-        markRequestBypassed(req);
         offlinePending = false;
-        offlineInFlightReqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
+        final int[] reqId = new int[1];
+        reqId[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
+            if (offlineInFlightReqId != reqId[0]) {
+                return;
+            }
             offlineInFlightReqId = 0;
             if (error == null) {
                 offlineRetryCount = 0;
@@ -494,6 +517,7 @@ public final class AyuGhostController {
                 Utilities.stageQueue.postRunnable(offlineTimerRunnable, delayMs);
             }
         });
+        offlineInFlightReqId = reqId[0];
     }
 
     private static boolean isRetryableOfflineError(@NonNull TLRPC.TL_error error) {
@@ -661,14 +685,10 @@ public final class AyuGhostController {
         return AyuGhostPolicy.computeScheduleDate(nowSeconds, baseDelay, proxyEnabled);
     }
 
-    public boolean maybeSuggestGhostBeforeStory(@NonNull Context context, long storyPeerId, @NonNull Runnable openStoryAction) {
-        return maybeSuggestGhostBeforeStory(context, storyPeerId, openStoryAction, null);
-    }
-
     public boolean maybeSuggestGhostBeforeStory(
             @NonNull Context context,
             long storyPeerId,
-            @NonNull Runnable openStoryAction,
+            @NonNull Utilities.Callback<Boolean> openStoryAction,
             @Nullable Runnable onCancelled
     ) {
         final boolean isOwnStory = storyPeerId == UserConfig.getInstance(currentAccount).getClientUserId();
@@ -687,17 +707,17 @@ public final class AyuGhostController {
             builder.setPositiveButton(LocaleController.getString(R.string.AyuStoryGhostPromptEnable), (dialog, which) -> {
                 actionChosen[0] = true;
                 previousGhostSettingsBeforeStory = getAccountSettings();
-                previousGhostScopeKey = AyuConfig.getGhostConfig().resolvedAccountKey(getAccountKey(currentAccount));
+                previousGhostScopeKey = AyuConfig.getGhostConfig().resolvedAccountKey(getCachedAccountKey());
                 setGhostModeEnabled(true);
                 disableGhostOnStoryClose = true;
-                openStoryAction.run();
+                openStoryAction.run(Boolean.TRUE);
             });
             builder.setNegativeButton(LocaleController.getString(R.string.AyuStoryGhostPromptContinue), (dialog, which) -> {
                 actionChosen[0] = true;
                 disableGhostOnStoryClose = false;
                 previousGhostSettingsBeforeStory = null;
                 previousGhostScopeKey = null;
-                openStoryAction.run();
+                openStoryAction.run(Boolean.FALSE);
             });
             builder.setOnDismissListener(d -> {
                 if (activeStoryPromptDialog != null && activeStoryPromptDialog.get() == d) {
@@ -711,8 +731,8 @@ public final class AyuGhostController {
             activeStoryPromptDialog = new WeakReference<>(alertDialog);
             alertDialog.show();
             return true;
-        } catch (Throwable t) {
-            FileLog.e(t);
+        } catch (Exception e) {
+            FileLog.e(e);
             return false;
         }
     }
@@ -726,7 +746,7 @@ public final class AyuGhostController {
         String prevScope = previousGhostScopeKey;
         previousGhostSettingsBeforeStory = null;
         previousGhostScopeKey = null;
-        String currentScope = AyuConfig.getGhostConfig().resolvedAccountKey(getAccountKey(currentAccount));
+        String currentScope = AyuConfig.getGhostConfig().resolvedAccountKey(getCachedAccountKey());
         if (prevSettings != null && currentScope.equals(prevScope)) {
             updateAccountSettings(prevSettings);
         } else {

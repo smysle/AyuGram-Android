@@ -64,9 +64,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ChatThemeController;
-// AyuGram
-import one.ayugram.AyuConfig;
-import one.ayugram.filters.AyuFilterController;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -154,6 +151,9 @@ import java.util.Stack;
 
 import me.vkryl.android.animator.BoolAnimator;
 import java.util.HashSet;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.filters.AyuFilterController;
 
 public class DialogCell extends BaseCell implements StoriesListPlaceProvider.AvatarOverlaysView, Theme.Colorable {
 
@@ -6296,19 +6296,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     // AyuGram
     private boolean isAyuPreviewMessageFiltered() {
-        AyuFilterController controller = AyuFilterController.getInstance(currentAccount);
-        if (message != null && controller.isMessageFiltered(message)) {
-            return true;
-        }
-        if (groupMessages != null && !groupMessages.isEmpty()) {
-            for (int i = 0, n = groupMessages.size(); i < n; i++) {
-                MessageObject gm = groupMessages.get(i);
-                if (gm != null && controller.isMessageFiltered(gm)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return AyuFilterController.getInstance(currentAccount).isMessageFiltered(
+                currentDialogId,
+                message,
+                groupMessages,
+                null
+        );
     }
 
     private class DialogUpdateHelper {

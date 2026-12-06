@@ -8,12 +8,10 @@ import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
@@ -47,10 +45,6 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
     private static final int ID_HIDE_NOTIFICATION_COUNTERS = 30;
     private static final int ID_HIDE_NOTIFICATION_BADGE = 31;
     private static final int ID_BLOCK_DANGEROUS_AUTO_DOWNLOAD = 32;
-
-    public AyuAppearanceSettingsActivity() {
-        super();
-    }
 
     @Override
     public boolean onFragmentCreate() {
@@ -87,13 +81,10 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
     }
 
     private void notifyAppearanceSettingsChanged(boolean refreshMessageHistory) {
-        AndroidUtilities.runOnUIThread(() -> {
-            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuAppearanceSettingsChanged);
-            if (refreshMessageHistory) {
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, 0L);
-            }
-            refreshList();
-        });
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuAppearanceSettingsChanged);
+        if (refreshMessageHistory) {
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, 0L);
+        }
     }
 
     @Override
@@ -129,7 +120,6 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         final AyuSettingsModel s = AyuConfig.getSettings();
 
-        // Section 1: Streamer Mode
         items.add(UItem.asHeader(getString(R.string.AyuStreamerModeHeader)));
         items.add(UItem.asCheck(ID_STREAMER_MODE, getString(R.string.AyuStreamerMode))
                 .setChecked(AyuStreamerController.isStreamerModeActive()));
@@ -137,7 +127,6 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
                 .setChecked(s.getShowStreamerToggleInDrawer()));
         items.add(UItem.asShadow(getString(R.string.AyuStreamerModeInfo)));
 
-        // Section 2: App Icon
         items.add(UItem.asHeader(getString(R.string.AyuAppIconHeader)));
         items.add(UItem.asButton(
                 ID_APP_ICON,
@@ -146,7 +135,6 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
         ));
         items.add(UItem.asShadow(getString(R.string.AyuAppIconInfo)));
 
-        // Section 3: Chat & Feed
         items.add(UItem.asHeader(getString(R.string.AyuChatAndFeedHeader)));
         items.add(UItem.asCheck(ID_DISABLE_ADS, getString(R.string.AyuDisableAds))
                 .setChecked(s.getDisableAds()));
@@ -167,7 +155,6 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
                 .setChecked(s.getFilterZalgo()));
         items.add(UItem.asShadow(getString(R.string.AyuChatAndFeedInfo)));
 
-        // Section 4: Notifications & Downloads
         items.add(UItem.asHeader(getString(R.string.AyuNotificationsAndDownloadsHeader)));
         items.add(UItem.asCheck(ID_HIDE_NOTIFICATION_COUNTERS, getString(R.string.AyuHideNotificationCounters))
                 .setChecked(s.getHideNotificationCounters()));
@@ -184,14 +171,10 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
         switch (item.id) {
             case ID_STREAMER_MODE:
                 AyuStreamerController.setStreamerMode(!AyuStreamerController.isStreamerModeActive());
-                refreshList();
                 break;
             case ID_SHOW_STREAMER_IN_MENU:
                 AyuConfig.setShowStreamerToggleInDrawer(!s.getShowStreamerToggleInDrawer());
-                AndroidUtilities.runOnUIThread(() -> {
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuStreamerModeChanged);
-                    refreshList();
-                });
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuStreamerModeChanged);
                 break;
             case ID_APP_ICON:
                 showAppIconSelectorDialog();
@@ -205,7 +188,7 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
                 notifyAppearanceSettingsChanged(false);
                 break;
             case ID_SHOW_PEER_ID:
-                showPeerIdSelectorDialog();
+                showPeerIdSelectorDialog(s.getShowPeerId());
                 break;
             case ID_SHOW_MESSAGE_SECONDS:
                 AyuConfig.setShowMessageSeconds(!s.getShowMessageSeconds());
@@ -264,37 +247,34 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
     }
 
     private void showAppIconSelectorDialog() {
-        final Context context = getParentActivity();
-        if (context == null) {
-            return;
-        }
         final List<String> iconKeys = AyuPolishPolicy.ANDROID_APP_ICON_KEYS;
+        final String currentKey = AyuAppIconBridge.getCurrentAppIconKey();
         final CharSequence[] labels = new CharSequence[iconKeys.size()];
+        int selectedIndex = 0;
         for (int i = 0; i < iconKeys.size(); i++) {
-            labels[i] = formatAppIconLabel(iconKeys.get(i));
-        }
-        final AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
-        builder.setTitle(getString(R.string.AyuAppIcon));
-        builder.setItems(labels, (dialog, which) -> {
-            if (which >= 0 && which < iconKeys.size()) {
-                AyuAppIconBridge.applyAppIcon(iconKeys.get(which), true);
-                refreshList();
-                if (getFragmentView() != null) {
-                    BulletinFactory.of(this)
-                            .createSuccessBulletin(getString(R.string.AyuAppIconChanged))
-                            .show();
-                }
+            final String key = iconKeys.get(i);
+            labels[i] = formatAppIconLabel(key);
+            if (key.equals(currentKey)) {
+                selectedIndex = i;
             }
-        });
-        builder.setNegativeButton(getString(R.string.Cancel), null);
-        showDialog(builder.create());
+        }
+        AyuUiDialogs.showSingleChoiceDialog(
+                this,
+                getString(R.string.AyuAppIcon),
+                labels,
+                selectedIndex,
+                which -> {
+                    AyuAppIconBridge.applyAppIcon(iconKeys.get(which), true);
+                    if (!isFinishing() && !isFinished && getFragmentView() != null) {
+                        BulletinFactory.of(this)
+                                .createSuccessBulletin(getString(R.string.AyuAppIconChanged))
+                                .show();
+                    }
+                }
+        );
     }
 
-    private void showPeerIdSelectorDialog() {
-        final Context context = getParentActivity();
-        if (context == null) {
-            return;
-        }
+    private void showPeerIdSelectorDialog(int currentMode) {
         final int[] modes = new int[]{
                 AyuPolishPolicy.PEER_ID_HIDDEN,
                 AyuPolishPolicy.PEER_ID_TELEGRAM_API,
@@ -305,16 +285,23 @@ public class AyuAppearanceSettingsActivity extends UniversalFragment implements 
                 getString(R.string.AyuPeerIdTelegramApi),
                 getString(R.string.AyuPeerIdBotApi)
         };
-        final AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
-        builder.setTitle(getString(R.string.AyuPeerIdDisplay));
-        builder.setItems(labels, (dialog, which) -> {
-            if (which >= 0 && which < modes.length) {
-                AyuConfig.setShowPeerId(modes[which]);
-                notifyAppearanceSettingsChanged(false);
+        int selectedIndex = 0;
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i] == currentMode) {
+                selectedIndex = i;
+                break;
             }
-        });
-        builder.setNegativeButton(getString(R.string.Cancel), null);
-        showDialog(builder.create());
+        }
+        AyuUiDialogs.showSingleChoiceDialog(
+                this,
+                getString(R.string.AyuPeerIdDisplay),
+                labels,
+                selectedIndex,
+                which -> {
+                    AyuConfig.setShowPeerId(modes[which]);
+                    notifyAppearanceSettingsChanged(false);
+                }
+        );
     }
 
     @NonNull

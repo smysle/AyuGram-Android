@@ -131,8 +131,8 @@ public final class AyuAppIconBridge {
                 } finally {
                     applyingDepth--;
                 }
-            } catch (Throwable t) {
-                FileLog.e("AyuAppIconBridge: failed to apply launcher icon " + target, t);
+            } catch (Exception e) {
+                FileLog.e("AyuAppIconBridge: failed to apply launcher icon " + target, e);
             }
         }
     }

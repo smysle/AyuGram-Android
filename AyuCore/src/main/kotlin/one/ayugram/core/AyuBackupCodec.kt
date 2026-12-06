@@ -10,8 +10,9 @@ import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import java.io.StringReader
-import java.nio.charset.StandardCharsets
+import java.util.Collections
 
 data class AyuBackupImportResult(
     val valid: Boolean,
@@ -25,17 +26,19 @@ object AyuBackupCodec {
     const val MAX_IMPORT_BYTES = 5 * 1024 * 1024
 
     @JvmField
-    val FORBIDDEN_SECRET_KEYS: Set<String> = linkedSetOf(
-        "llmApiKeys",
-        "deepLApiKey",
-        "deepLFreeApiKey",
-        "googleCloudTransKey",
-        "apiKey",
-        "apiKeys",
-        "passcodeHash",
-        "passcodeSalt",
-        "token",
-        "secret"
+    val FORBIDDEN_SECRET_KEYS: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            "llmApiKeys",
+            "deepLApiKey",
+            "deepLFreeApiKey",
+            "googleCloudTransKey",
+            "apiKey",
+            "apiKeys",
+            "passcodeHash",
+            "passcodeSalt",
+            "token",
+            "secret"
+        )
     )
 
     private val gson = GsonBuilder().serializeNulls().disableHtmlEscaping().create()
@@ -44,6 +47,10 @@ object AyuBackupCodec {
         .disableHtmlEscaping()
         .setFormattingStyle(FormattingStyle.PRETTY.withIndent("    "))
         .create()
+
+    @JvmStatic
+    fun exceedsUtf8ByteLimit(text: CharSequence, maxBytes: Int): Boolean =
+        one.ayugram.core.exceedsUtf8ByteLimit(text, maxBytes)
 
     @JvmStatic
     fun stripSecretsRecursively(element: JsonElement): JsonElement = when {
@@ -240,15 +247,13 @@ object AyuBackupCodec {
 
     @JvmStatic
     fun exportDiffEnvelopeFromOverrides(rawOverrides: JsonObject): JsonObject {
-        val sanitized = stripSecretsFromObject(rawOverrides)
-        val model = decodeSettingsObject(sanitized)
+        val model = decodeSettingsObject(rawOverrides)
         return exportDiffEnvelope(model)
     }
 
     @JvmStatic
     fun importJson(json: String): AyuBackupImportResult {
-        val bytes = json.toByteArray(StandardCharsets.UTF_8)
-        if (bytes.size > MAX_IMPORT_BYTES) {
+        if (exceedsUtf8ByteLimit(json, MAX_IMPORT_BYTES)) {
             return AyuBackupImportResult(valid = false, error = "Backup payload exceeds maximum size of 5 MiB")
         }
 
@@ -279,8 +284,7 @@ object AyuBackupCodec {
             rootObj
         }
 
-        val sanitized = stripSecretsFromObject(settingsObj)
-        val settings = decodeSettingsObject(sanitized)
+        val settings = decodeSettingsObject(settingsObj)
         return AyuBackupImportResult(valid = true, settings = settings)
     }
 
@@ -610,9 +614,11 @@ object AyuBackupCodec {
             null
         } else {
             val endToken = reader.peek()
-            if (endToken == com.google.gson.stream.JsonToken.END_DOCUMENT) element else null
+            if (endToken == JsonToken.END_DOCUMENT) element else null
         }
-    } catch (_: Throwable) {
+    } catch (_: Exception) {
+        null
+    } catch (_: StackOverflowError) {
         null
     }
 }

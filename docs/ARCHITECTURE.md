@@ -32,7 +32,7 @@ Never modify any of the 28 upstream git submodules directly; submodule bumps com
 
 - Compares local `APP_VERSION_NAME` / `APP_VERSION_CODE` in `gradle.properties` against `TelegramMessenger/Telegram-Android@master` and inspects the latest upstream commit via the GitHub API.
 - Publishes a version-comparison table to `$GITHUB_STEP_SUMMARY`.
-- When upstream advances (`APP_VERSION_CODE` increases or `APP_VERSION_NAME` changes), lazily creates the `upstream-sync` label, computes the current modified `:TMessagesProj` touchpoint list (`git diff --name-only --diff-filter=M origin/upstream-master..HEAD -- TMessagesProj/`), and opens or updates a single deduplicated tracking issue with the merge checklist.
+- When upstream advances (`APP_VERSION_CODE` increases or `APP_VERSION_NAME` changes), lazily creates the `upstream-sync` label, computes the current modified `:TMessagesProj` touchpoint list (`git diff --name-only --diff-filter=M origin/upstream-master...HEAD -- TMessagesProj/`), and opens or updates a single deduplicated tracking issue with the merge checklist.
 
 ---
 
@@ -56,10 +56,10 @@ Never modify any of the 28 upstream git submodules directly; submodule bumps com
 |  - api project(':AyuCore')                                            |
 |  - one.ayugram.{AyuConfig, AyuSecrets, AyuInfra}                      |
 |  - one.ayugram.data     : isolated ayu_data.db v2 (zero cache4 edits) |
-|  - one.ayugram.ghost    : M1 Ghost Mode controller & hooks            |
-|  - one.ayugram.filters  : M2 Strategy B filters & ShadowBan           |
-|  - one.ayugram.translator: M2 multi-provider translator bridge        |
-|  - one.ayugram.polish   : M3 Streamer Mode & App Icon bridge          |
+|  - one.ayugram.ghost    : Ghost Mode controller & network/story hooks |
+|  - one.ayugram.filters  : Strategy B regex filters & ShadowBan        |
+|  - one.ayugram.translator: multi-provider translator bridge           |
+|  - one.ayugram.polish   : Streamer Mode & App Icon bridge             |
 |  - one.ayugram.ui       : native 13.4.4 Liquid Glass settings/sheets  |
 |  - Trilingual ayu_strings.xml (values / values-zh / values-ru)        |
 |  - values/ayu_config.xml (@string/ayu_account_type)                   |
@@ -69,26 +69,26 @@ Never modify any of the 28 upstream git submodules directly; submodule bumps com
 +-----------------------------------------------------------------------+
 |  :AyuCore  (org.jetbrains.kotlin.jvm, Java/Kotlin 17)                 |
 |  Package: one.ayugram.core (ZERO Android SDK or :TMessagesProj deps)  |
-|  - M1: AyuGhostConfig, AyuGhostPolicy, AyuHistoryPolicy               |
-|  - M2: AyuFilterEngine, AyuTranslator, AyuUrlHygiene,                 |
-|        AyuBackupCodec (v1, secret stripping), AyuFilterBackupCodec v2 |
-|  - M3: AyuPolishPolicy (Peer IDs, Zalgo, dangerous auto-downloads,    |
-|        phone masking, launcher icon normalization)                    |
+|  - Ghost & History: AyuGhostConfig, AyuGhostPolicy, AyuHistoryPolicy  |
+|  - Filters, Translation, URLs & Backups: AyuFilterEngine,             |
+|    AyuTranslator, AyuUrlHygiene, AyuBackupCodec, AyuFilterBackupCodec |
+|  - Chat QoL & Polish: AyuPolishPolicy (Peer IDs, Zalgo, dangerous     |
+|    auto-downloads, phone masking, launcher icon normalization)        |
 |  - AyuSettingsModel + JUnit tests & docs/core-spec/ golden vectors    |
 +-----------------------------------------------------------------------+
 ```
 
-### Feature Milestones Overview
+### Feature Overview
 
-- **M1 — Ghost Mode, Anti-Recall & Edit History**:
+- **Ghost Mode, Anti-Recall & Edit History**:
   - Granular Ghost Mode toggles (`sendReadMessages`, `sendReadStories`, `sendOnlinePackets`, `sendUploadProgress`, `sendOfflinePacketAfterOnline`, `markReadAfterSend`, `useScheduledMessages`, per-dialog/global policy) via `AyuGhostController` and surgical network/send/story hooks.
   - Local Anti-Recall (retaining deleted messages in chats & dedicated `AyuDeletedMessagesActivity` viewer) and Edit History (`AyuEditHistorySheet`) persisted in an isolated SQLite database (`ayu_data.db`) with zero schema modifications to Telegram's `cache4.db`.
-- **M2 — Regex Filters, Multi-Provider Translator, URL Hygiene & SAF Backups**:
+- **Regex Filters, Multi-Provider Translator, URL Hygiene & SAF Backups**:
   - Strategy B regex message filtering (`AyuFilterEngine` + `AyuFilterController`, persisted in `ayu_data.db` v2) with ShadowBan, collapsed `AyuFilteredMessageCell`, notification suppression, and per-dialog/global rules.
   - Multi-provider translation (`AyuTranslator` + `AyuTranslateBridge`): OpenAI-compatible LLM, DeepL, Google, and Yandex backends with optional keep-original rendering and Android Keystore-backed `AyuSecrets`.
   - URL Hygiene (`AyuUrlHygiene`): tracking parameter stripping and preview link rewrites across browser and message links.
   - Storage Access Framework (SAF) import/export (`AyuBackupSettingsActivity`) for settings JSON v1 (recursively stripping secrets) and filter backups JSON v2.
-- **M3 — Streamer Mode, App Icons, Chat QoL, Trilingual UI & Strict FOSS**:
+- **Streamer Mode, App Icons, Chat QoL, Trilingual UI & Strict FOSS**:
   - **Streamer Mode** (`AyuStreamerController`): quick toggle in `DialogsActivity`, `FLAG_SECURE` screenshot/screen-recording block, phone number masking across Settings/Profile/UserInfo, and notification preview redaction.
   - **App Icon Switcher** (`AyuAppIconBridge`): bi-directional sync between `AyuConfig.appIcon` and Telegram's 6 launcher aliases (`default`, `vintage`, `aqua`, `premium`, `turbo`, `nox`) with non-flickering cold-start reconciliation.
   - **Chat & Feed QoL** (`AyuPolishPolicy` + `AyuAppearanceSettingsActivity`): disable sponsored ads, disable stories, Peer/Topic ID display (Telegram API & Bot API formats with tap-to-copy), seconds in timestamps, forwarded original dates, disable greeting sticker, UTF-16 length-preserving Zalgo/bidi filter, folder/tab counter & launcher badge hiding, and dangerous auto-download blocking (20 executable/script/package extensions + spoofed MIME & trailing bidi/dot defense).
@@ -170,7 +170,7 @@ Always use **JDK 17** (`JAVA_HOME` set to JDK 17):
 | `TG_API_HASH` | Release only | Telegram API Hash (`String`) |
 | `ayuFoss` / `AYU_FOSS` | Optional (default `false`) | Set `true` to build the Strict FOSS variant (`one.ayugram.android.foss`, stripped manifest, `-foss-` APK names) |
 | `ayuFossVariant` | Optional (default `debug`) | Build type verified by `verifyAyuFossManifest` (`debug` or `release`) |
-| `ayuAbis` | Optional (default `arm64-v8a`) | Comma-separated ABI list compiled by CMake and packaged |
+| `ayuAbis` / `AYU_ABIS` | Optional (default `arm64-v8a` in `:TMessagesProj_AppAyu`) | Comma-separated ABI list compiled by CMake and packaged (`-PayuAbis`, env, or `local.properties`) |
 | `ayuSplitAbis` | Optional (default `false`) | Set `true` to generate per-ABI split APKs plus a universal APK |
 | `ayuRequireSigning` | Optional (default `false`) | Set `true` to fail fast if Release signing credentials are missing |
 | `AYU_KEYSTORE_PATH` | Signed Release | Path to release `.keystore` / `.jks` |

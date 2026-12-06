@@ -1,11 +1,15 @@
 package one.ayugram.ui;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
+import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -18,10 +22,15 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserObject;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
@@ -47,8 +56,8 @@ public final class AyuFilterEditorDialog {
             @Nullable String prefillPattern,
             @Nullable Runnable onSaved
     ) {
-        final Context context = fragment.getParentActivity();
-        if (context == null) {
+        final Activity context = fragment.getParentActivity();
+        if (context == null || context.isFinishing() || context.isDestroyed() || fragment.isFinished) {
             return;
         }
         final Theme.ResourcesProvider resourcesProvider = fragment.getResourceProvider();
@@ -73,15 +82,17 @@ public final class AyuFilterEditorDialog {
 
         final EditTextBoldCursor editText = new EditTextBoldCursor(context);
         editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        editText.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
-        editText.setHintColor(Theme.getColor(Theme.key_dialogTextHint, resourcesProvider));
+        ThemeBind.textColor(editText, Theme.key_dialogTextBlack, resourcesProvider);
+        ThemeBind.editHintColor(editText, Theme.key_dialogTextHint, resourcesProvider);
         editText.setHintText(getString(R.string.AyuFilterPatternHint));
-        editText.setLineColors(
-                Theme.getColor(Theme.key_dialogInputField, resourcesProvider),
-                Theme.getColor(Theme.key_dialogInputFieldActivated, resourcesProvider),
-                Theme.getColor(Theme.key_text_RedBold, resourcesProvider)
+        ThemeBind.lineColors(
+                editText,
+                Theme.key_dialogInputField,
+                Theme.key_dialogInputFieldActivated,
+                Theme.key_text_RedBold,
+                resourcesProvider
         );
-        editText.setCursorColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+        ThemeBind.cursorColor(editText, Theme.key_dialogTextBlack, resourcesProvider);
         editText.setCursorSize(dp(20));
         editText.setCursorWidth(1.5f);
         editText.setSingleLine(false);
@@ -96,7 +107,7 @@ public final class AyuFilterEditorDialog {
 
         final TextView errorView = new TextView(context);
         errorView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        errorView.setTextColor(Theme.getColor(Theme.key_text_RedRegular, resourcesProvider));
+        ThemeBind.textColor(errorView, Theme.key_text_RedRegular, resourcesProvider);
         errorView.setVisibility(View.GONE);
         content.addView(errorView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 2, 24, 4));
 
@@ -128,8 +139,22 @@ public final class AyuFilterEditorDialog {
 
         final CheckBoxCell onlyThisChatCell;
         if (scopeDialogId != null) {
-            onlyThisChatCell = createToggleCell(context, resourcesProvider, getString(R.string.AyuFilterOnlyThisChat), initialOnlyThisChat);
-            content.addView(onlyThisChatCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
+            final String resolvedChat = resolveDialogTitle(currentAccount, scopeDialogId);
+            final String scopeDisplay = !TextUtils.isEmpty(resolvedChat)
+                    ? resolvedChat
+                    : (defaultDialogId == null ? formatString(R.string.AyuFilterScopeChat, scopeDialogId) : null);
+            final String onlyThisChatTitle = !TextUtils.isEmpty(scopeDisplay)
+                    ? getString(R.string.AyuFilterOnlyThisChat) + " (" + scopeDisplay + ")"
+                    : getString(R.string.AyuFilterOnlyThisChat);
+            onlyThisChatCell = createToggleCell(context, resourcesProvider, onlyThisChatTitle, initialOnlyThisChat);
+            if (!TextUtils.isEmpty(scopeDisplay)) {
+                onlyThisChatCell.setMultiline(true);
+                onlyThisChatCell.setMinimumHeight(dp(48));
+                onlyThisChatCell.setPadding(0, dp(10), 0, dp(10));
+                content.addView(onlyThisChatCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            } else {
+                content.addView(onlyThisChatCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
+            }
         } else {
             onlyThisChatCell = null;
         }
@@ -137,6 +162,7 @@ public final class AyuFilterEditorDialog {
         final AlertDialog.Builder builder = new AlertDialog.Builder(context, resourcesProvider);
         builder.setTitle(getString(isEdit ? R.string.AyuFilterEditTitle : R.string.AyuFilterAddTitle));
         builder.setView(scrollView);
+        builder.setOnPreDismissListener(d -> AndroidUtilities.hideKeyboard(editText));
         builder.setPositiveButton(getString(R.string.Save), (dialog, which) -> {
             final String pattern = editText.getText() != null ? editText.getText().toString() : "";
             if (pattern.isEmpty()) {
@@ -165,16 +191,18 @@ public final class AyuFilterEditorDialog {
                     caseInsensitiveCell.isChecked(),
                     targetDialogId
             );
-            AyuFilterController.getInstance(currentAccount).saveFilter(updated);
+            AndroidUtilities.hideKeyboard(editText);
             dialog.dismiss();
-            if (onSaved != null) {
-                onSaved.run();
-            }
-            if (fragment.getFragmentView() != null) {
-                BulletinFactory.of(fragment)
-                        .createSuccessBulletin(getString(R.string.AyuFilterSaved))
-                        .show();
-            }
+            AyuFilterController.getInstance(currentAccount).saveFilterAsync(updated, () -> {
+                if (onSaved != null && !fragment.isFinished) {
+                    onSaved.run();
+                }
+                if (isFragmentActive(fragment)) {
+                    BulletinFactory.of(fragment)
+                            .createSuccessBulletin(getString(R.string.AyuFilterSaved))
+                            .show();
+                }
+            });
         });
         builder.setNegativeButton(getString(R.string.Cancel), (dialog, which) -> dialog.dismiss());
         if (isEdit) {
@@ -190,8 +218,8 @@ public final class AyuFilterEditorDialog {
             editText.requestFocus();
             AndroidUtilities.showKeyboard(editText);
         });
-        fragment.showDialog(alertDialog);
-        if (isEdit) {
+        final Dialog shown = fragment.showDialog(alertDialog);
+        if (shown != null && isEdit) {
             alertDialog.makeRed(AlertDialog.BUTTON_NEUTRAL);
         }
     }
@@ -203,7 +231,13 @@ public final class AyuFilterEditorDialog {
             boolean checked
     ) {
         final CheckBoxCell cell = new CheckBoxCell(context, CheckBoxCell.TYPE_CHECK_BOX_DEFAULT, 21, resourcesProvider);
-        cell.setBackground(Theme.getSelectorDrawable(false, resourcesProvider));
+        ThemeBind.selectorBackground(
+                cell,
+                Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_ALL),
+                null,
+                ThemeBind.of(Theme.key_listSelector),
+                resourcesProvider
+        );
         cell.setText(title, "", checked, false);
         cell.setOnClickListener(v -> cell.setChecked(!cell.isChecked(), true));
         return cell;
@@ -215,27 +249,60 @@ public final class AyuFilterEditorDialog {
             @NonNull AyuRegexFilter filter,
             @Nullable Runnable onSaved
     ) {
-        final Context context = fragment.getParentActivity();
-        if (context == null) {
+        final Activity context = fragment.getParentActivity();
+        if (context == null || context.isFinishing() || context.isDestroyed() || fragment.isFinished) {
             return;
         }
         final AlertDialog.Builder builder = new AlertDialog.Builder(context, fragment.getResourceProvider());
         builder.setTitle(getString(R.string.AyuFilterDeleteConfirmTitle));
         builder.setMessage(getString(R.string.AyuFilterDeleteConfirmBody));
-        builder.setPositiveButton(getString(R.string.Delete), (dialog, which) -> {
-            AyuFilterController.getInstance(currentAccount).deleteFilter(filter.getId());
-            if (onSaved != null) {
-                onSaved.run();
-            }
-            if (fragment.getFragmentView() != null) {
-                BulletinFactory.of(fragment)
-                        .createSimpleBulletin(R.raw.ic_delete, getString(R.string.AyuFilterDeleted))
-                        .show();
-            }
-        });
+        builder.setPositiveButton(getString(R.string.Delete), (dialog, which) ->
+                AyuFilterController.getInstance(currentAccount).deleteFilterAsync(filter.getId(), () -> {
+                    if (onSaved != null && !fragment.isFinished) {
+                        onSaved.run();
+                    }
+                    if (isFragmentActive(fragment)) {
+                        BulletinFactory.of(fragment)
+                                .createSimpleBulletin(R.raw.ic_delete, getString(R.string.AyuFilterDeleted))
+                                .show();
+                    }
+                })
+        );
         builder.setNegativeButton(getString(R.string.Cancel), null);
         final AlertDialog dialog = builder.create();
-        fragment.showDialog(dialog);
-        dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        final Dialog shown = fragment.showDialog(dialog);
+        if (shown != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        }
+    }
+
+    private static boolean isFragmentActive(@NonNull BaseFragment fragment) {
+        if (fragment.isFinished || fragment.getFragmentView() == null) {
+            return false;
+        }
+        final Activity activity = fragment.getParentActivity();
+        return activity != null && !activity.isFinishing() && !activity.isDestroyed();
+    }
+
+    @Nullable
+    private static String resolveDialogTitle(int currentAccount, long dialogId) {
+        final MessagesController mc = MessagesController.getInstance(currentAccount);
+        if (mc == null) {
+            return null;
+        }
+        if (DialogObject.isUserDialog(dialogId)) {
+            final TLRPC.User user = mc.getUser(dialogId);
+            return user != null ? UserObject.getUserName(user) : null;
+        } else if (DialogObject.isChatDialog(dialogId)) {
+            final TLRPC.Chat chat = mc.getChat(-dialogId);
+            return chat != null ? chat.title : null;
+        } else if (DialogObject.isEncryptedDialog(dialogId)) {
+            final TLRPC.EncryptedChat ec = mc.getEncryptedChat(DialogObject.getEncryptedChatId(dialogId));
+            if (ec != null) {
+                final TLRPC.User user = mc.getUser(ec.user_id);
+                return user != null ? UserObject.getUserName(user) : null;
+            }
+        }
+        return null;
     }
 }

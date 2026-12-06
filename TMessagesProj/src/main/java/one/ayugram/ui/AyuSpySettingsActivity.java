@@ -1,29 +1,23 @@
 package one.ayugram.ui;
 
-import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
+import android.text.InputFilter;
 import android.text.InputType;
-import android.text.TextUtils;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.EditTextBoldCursor;
-import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 
 import one.ayugram.AyuConfig;
@@ -46,16 +40,10 @@ public class AyuSpySettingsActivity extends UniversalFragment {
     private static final int ID_STATS_DB_SIZE = 22;
     private static final int ID_CLEAR_ALL = 23;
 
-    private static final String DEFAULT_DELETED_MARK = "\uD83E\uDDF9";
-    private static final String DEFAULT_EDITED_MARK = "edited";
+    private static final int MAX_MARK_LENGTH = 24;
 
     private AyuHistoryStats historyStats;
-
-    @Override
-    public boolean onFragmentCreate() {
-        loadStats();
-        return super.onFragmentCreate();
-    }
+    private int statsGeneration;
 
     @Override
     public void onResume() {
@@ -63,13 +51,25 @@ public class AyuSpySettingsActivity extends UniversalFragment {
         loadStats();
     }
 
+    @Override
+    public void onFragmentDestroy() {
+        statsGeneration++;
+        super.onFragmentDestroy();
+    }
+
     private void loadStats() {
-        AyuMessagesController.getInstance(currentAccount).getHistoryStats(stats -> AndroidUtilities.runOnUIThread(() -> {
-            historyStats = stats;
-            if (listView != null && listView.adapter != null) {
-                listView.adapter.update(true);
+        final int generation = ++statsGeneration;
+        final WeakReference<AyuSpySettingsActivity> ref = new WeakReference<>(this);
+        AyuMessagesController.getInstance(currentAccount).getHistoryStats(stats -> {
+            final AyuSpySettingsActivity act = ref.get();
+            if (act == null || act.isFinishing() || act.isFinished || act.statsGeneration != generation) {
+                return;
             }
-        }));
+            act.historyStats = stats;
+            if (act.listView != null && act.listView.adapter != null) {
+                act.listView.adapter.update(true);
+            }
+        });
     }
 
     @Override
@@ -107,13 +107,13 @@ public class AyuSpySettingsActivity extends UniversalFragment {
 
         items.add(UItem.asHeader(getString(R.string.AyuSpyHistoryHeader)));
         items.add(UItem.asCheck(ID_SAVE_DELETED, getString(R.string.AyuSaveDeletedMessages))
-            .setChecked(s.getSaveDeletedMessages()));
+                .setChecked(s.getSaveDeletedMessages()));
         items.add(UItem.asCheck(ID_SAVE_EDITS, getString(R.string.AyuSaveEditHistory))
-            .setChecked(s.getSaveMessagesHistory()));
+                .setChecked(s.getSaveMessagesHistory()));
         items.add(UItem.asCheck(ID_SAVE_FOR_BOTS, getString(R.string.AyuSaveForBots))
-            .setChecked(s.getSaveForBots()));
+                .setChecked(s.getSaveForBots()));
         items.add(UItem.asCheck(ID_SEMI_TRANSPARENT, getString(R.string.AyuSemiTransparentDeleted))
-            .setChecked(s.getSemiTransparentDeletedMessages()));
+                .setChecked(s.getSemiTransparentDeletedMessages()));
         items.add(UItem.asShadow(getString(R.string.AyuSpyHistoryInfo)));
 
         items.add(UItem.asHeader(getString(R.string.AyuSpyAppearanceHeader)));
@@ -122,20 +122,20 @@ public class AyuSpySettingsActivity extends UniversalFragment {
         items.add(UItem.asShadow(getString(R.string.AyuSpyAppearanceInfo)));
 
         items.add(UItem.asHeader(getString(R.string.AyuLocalStorageHeader)));
-        items.add(UItem.asButton(
-            ID_STATS_DELETED,
-            getString(R.string.AyuStatsDeletedMessages),
-            historyStats != null ? String.valueOf(historyStats.deletedCount) : "..."
+        items.add(UItem.asSettingsCell(
+                ID_STATS_DELETED,
+                getString(R.string.AyuStatsDeletedMessages),
+                historyStats != null ? String.valueOf(historyStats.deletedCount) : "…"
         ));
-        items.add(UItem.asButton(
-            ID_STATS_EDITED,
-            getString(R.string.AyuStatsEditRevisions),
-            historyStats != null ? String.valueOf(historyStats.editedCount) : "..."
+        items.add(UItem.asSettingsCell(
+                ID_STATS_EDITED,
+                getString(R.string.AyuStatsEditRevisions),
+                historyStats != null ? String.valueOf(historyStats.editedCount) : "…"
         ));
-        items.add(UItem.asButton(
-            ID_STATS_DB_SIZE,
-            getString(R.string.AyuStatsDatabaseSize),
-            historyStats != null ? AndroidUtilities.formatFileSize(historyStats.dbSizeBytes) : "..."
+        items.add(UItem.asSettingsCell(
+                ID_STATS_DB_SIZE,
+                getString(R.string.AyuStatsDatabaseSize),
+                historyStats != null ? AndroidUtilities.formatFileSize(historyStats.dbSizeBytes) : "…"
         ));
         items.add(UItem.asButton(ID_CLEAR_ALL, getString(R.string.AyuClearAllHistory)).red());
         items.add(UItem.asShadow(getString(R.string.AyuLocalStorageInfo)));
@@ -188,98 +188,70 @@ public class AyuSpySettingsActivity extends UniversalFragment {
     }
 
     private void showMarkEditorDialog(boolean isDeletedMark) {
-        final Context context = getParentActivity();
-        if (context == null) {
-            return;
-        }
         final AyuSettingsModel s = AyuConfig.getSettings();
         final String currentValue = isDeletedMark ? s.getDeletedMark() : s.getEditedMark();
-        final String defaultValue = isDeletedMark ? DEFAULT_DELETED_MARK : DEFAULT_EDITED_MARK;
+        final String defaultValue = isDeletedMark
+                ? AyuSettingsModel.DEFAULT.getDeletedMark()
+                : AyuSettingsModel.DEFAULT.getEditedMark();
 
-        final FrameLayout container = new FrameLayout(context);
-        container.setPadding(dp(24), dp(8), dp(24), dp(4));
-
-        final EditTextBoldCursor editText = new EditTextBoldCursor(context);
-        editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        editText.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, getResourceProvider()));
-        editText.setHintColor(Theme.getColor(Theme.key_dialogTextHint, getResourceProvider()));
-        editText.setHintText(getString(R.string.AyuMarkHint));
-        editText.setLineColors(
-            Theme.getColor(Theme.key_dialogInputField, getResourceProvider()),
-            Theme.getColor(Theme.key_dialogInputFieldActivated, getResourceProvider()),
-            Theme.getColor(Theme.key_text_RedBold, getResourceProvider())
+        AyuUiDialogs.showTextInputDialog(
+                this,
+                getString(isDeletedMark ? R.string.AyuDeletedMark : R.string.AyuEditedMark),
+                getString(R.string.AyuMarkHint),
+                currentValue,
+                false,
+                InputType.TYPE_CLASS_TEXT,
+                new InputFilter[]{new InputFilter.LengthFilter(MAX_MARK_LENGTH)},
+                getString(R.string.AyuMarkReset),
+                () -> applyMarkValue(isDeletedMark, defaultValue),
+                value -> applyMarkValue(isDeletedMark, value.trim())
         );
-        editText.setCursorColor(Theme.getColor(Theme.key_dialogTextBlack, getResourceProvider()));
-        editText.setCursorSize(dp(20));
-        editText.setCursorWidth(1.5f);
-        editText.setSingleLine(true);
-        editText.setInputType(InputType.TYPE_CLASS_TEXT);
-        editText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        editText.setText(currentValue != null ? currentValue : "");
-        if (editText.getText() != null) {
-            editText.setSelection(editText.getText().length());
-        }
-        container.addView(editText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 42));
+    }
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
-        builder.setTitle(getString(isDeletedMark ? R.string.AyuDeletedMark : R.string.AyuEditedMark));
-        builder.setView(container);
-        builder.setPositiveButton(getString(R.string.Save), (dialog, which) -> {
-            final String newValue = editText.getText() != null ? editText.getText().toString().trim() : "";
-            if (isDeletedMark) {
-                AyuConfig.setDeletedMark(newValue);
-            } else {
-                AyuConfig.setEditedMark(newValue);
-            }
-            notifyHistoryAppearanceChanged();
-            if (listView != null && listView.adapter != null) {
-                listView.adapter.update(true);
-            }
-        });
-        builder.setNeutralButton(getString(R.string.AyuMarkReset), (dialog, which) -> {
-            if (isDeletedMark) {
-                AyuConfig.setDeletedMark(defaultValue);
-            } else {
-                AyuConfig.setEditedMark(defaultValue);
-            }
-            notifyHistoryAppearanceChanged();
-            if (listView != null && listView.adapter != null) {
-                listView.adapter.update(true);
-            }
-        });
-        builder.setNegativeButton(getString(R.string.Cancel), null);
-        AlertDialog alertDialog = builder.create();
-        alertDialog.setOnShowListener(d -> {
-            editText.requestFocus();
-            AndroidUtilities.showKeyboard(editText);
-        });
-        showDialog(alertDialog);
+    private void applyMarkValue(boolean isDeletedMark, String value) {
+        if (isDeletedMark) {
+            AyuConfig.setDeletedMark(value);
+        } else {
+            AyuConfig.setEditedMark(value);
+        }
+        notifyHistoryAppearanceChanged();
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
     }
 
     private void notifyHistoryAppearanceChanged() {
         NotificationCenter.getInstance(currentAccount)
-            .postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, 0L);
+                .postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, 0L);
     }
 
     private void showClearAllConfirmDialog() {
         final Context context = getParentActivity();
-        if (context == null) {
+        if (context == null || isFinishing() || isFinished) {
             return;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
+        final WeakReference<AyuSpySettingsActivity> ref = new WeakReference<>(this);
+        final AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
         builder.setTitle(getString(R.string.AyuClearAllHistoryConfirmTitle));
         builder.setMessage(getString(R.string.AyuClearAllHistoryConfirmBody));
-        builder.setPositiveButton(getString(R.string.Clear), (dialog, which) -> {
-            AyuMessagesController.getInstance(currentAccount).clearAllHistory(() -> AndroidUtilities.runOnUIThread(() -> {
-                loadStats();
-                BulletinFactory.of(this)
-                    .createSimpleBulletin(R.raw.ic_delete, getString(R.string.AyuHistoryCleared))
-                    .show();
-            }));
-        });
+        builder.setPositiveButton(getString(R.string.Clear), (dialog, which) ->
+                AyuMessagesController.getInstance(currentAccount).clearAllHistory(() -> {
+                    final AyuSpySettingsActivity act = ref.get();
+                    if (act == null || act.isFinishing() || act.isFinished) {
+                        return;
+                    }
+                    act.loadStats();
+                    if (act.getFragmentView() != null) {
+                        BulletinFactory.of(act)
+                                .createSimpleBulletin(R.raw.ic_delete, getString(R.string.AyuHistoryCleared))
+                                .show();
+                    }
+                })
+        );
         builder.setNegativeButton(getString(R.string.Cancel), null);
-        AlertDialog dialog = builder.create();
-        dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
-        showDialog(dialog);
+        final AlertDialog dialog = builder.create();
+        if (showDialog(dialog) != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        }
     }
 }

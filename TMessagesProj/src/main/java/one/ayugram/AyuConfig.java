@@ -12,11 +12,10 @@ import one.ayugram.core.AyuBackupImportResult;
 import one.ayugram.core.AyuGhostAccountSettings;
 import one.ayugram.core.AyuGhostConfig;
 import one.ayugram.core.AyuSettingsModel;
-import one.ayugram.core.AyuUrlHygiene;
 import one.ayugram.core.LinkPreviewRule;
 
 /**
- * M0 configuration bridge backed by {@link SharedPreferences} and {@link AyuSettingsModel}.
+ * Configuration bridge backed by {@link SharedPreferences} and {@link AyuSettingsModel}.
  * Secret keys are deliberately excluded and stored exclusively in {@link AyuSecrets}.
  */
 public final class AyuConfig {
@@ -59,11 +58,6 @@ public final class AyuConfig {
     }
 
     @NonNull
-    public static String exportBackupJson() {
-        return AyuBackupCodec.exportDiffJson(currentSettings);
-    }
-
-    @NonNull
     public static String exportBackupPrettyJson() {
         return AyuBackupCodec.exportDiffPrettyJson(currentSettings);
     }
@@ -86,10 +80,6 @@ public final class AyuConfig {
     @NonNull
     public static AyuGhostConfig getGhostConfig() {
         return currentSettings.ghostConfig();
-    }
-
-    public static boolean isGhostModeActive(@NonNull String accountUserId) {
-        return currentSettings.ghostConfig().isGhostModeActive(accountUserId);
     }
 
     @NonNull
@@ -268,18 +258,5 @@ public final class AyuConfig {
 
     public static synchronized void setAppIcon(@NonNull String appIcon) {
         updateSettings(currentSettings.withAppIcon(appIcon != null ? appIcon : "default"));
-    }
-
-    @NonNull
-    public static String sanitizeUrl(@NonNull String url) {
-        AyuSettingsModel model = currentSettings;
-        String result = url;
-        if (model.getStripUrlTrackingParams()) {
-            result = AyuUrlHygiene.stripTrackingParams(result);
-        }
-        if (model.getImproveLinkPreviews()) {
-            result = AyuUrlHygiene.rewriteLinkPreviewUrl(result, model.getLinkPreviewRules());
-        }
-        return result;
     }
 }

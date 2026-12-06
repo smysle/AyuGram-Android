@@ -54,11 +54,11 @@ import org.telegram.ui.RestrictedLanguagesSelectActivity;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.Stories.recorder.HintView2;
 
-import one.ayugram.translator.AyuTranslateBridge;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashSet;
+
+import one.ayugram.translator.AyuTranslateBridge;
 
 public class TranslateButton extends FrameLayout implements Theme.Colorable {
 

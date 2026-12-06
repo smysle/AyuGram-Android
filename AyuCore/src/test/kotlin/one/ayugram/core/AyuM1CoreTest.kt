@@ -592,4 +592,43 @@ class AyuM1CoreTest {
         assertEquals("已编辑", AyuHistoryPolicy.formatEditedLabel(AyuSettingsModel.DEFAULT.withEditedMark("   "), "已编辑"))
         assertEquals("✏️", AyuHistoryPolicy.formatEditedLabel(AyuSettingsModel.DEFAULT.withEditedMark(" ✏️ "), "已编辑"))
     }
+
+    @Test
+    fun ghostAccountSettingsPerFieldWithHelpersMutateOnlyTargetField() {
+        val updated = AyuGhostAccountSettings.DEFAULT
+            .withSendReadMessages(false)
+            .withSendReadStories(false)
+            .withSendOnlinePackets(false)
+            .withSendUploadProgress(false)
+            .withSendOfflinePacketAfterOnline(true)
+            .withMarkReadAfterAction(false)
+            .withUseScheduledMessages(true)
+            .withSendWithoutSound(SendWithoutSoundOption.ALWAYS.wireValue)
+            .withSuggestGhostModeBeforeViewingStory(false)
+            .withSendReadMessagesLocked(true)
+            .withSendReadStoriesLocked(true)
+            .withSendOnlinePacketsLocked(true)
+            .withSendUploadProgressLocked(true)
+            .withSendOfflinePacketAfterOnlineLocked(true)
+
+        assertFalse(updated.sendReadMessages)
+        assertFalse(updated.sendReadStories)
+        assertFalse(updated.sendOnlinePackets)
+        assertFalse(updated.sendUploadProgress)
+        assertTrue(updated.sendOfflinePacketAfterOnline)
+        assertFalse(updated.markReadAfterAction)
+        assertTrue(updated.useScheduledMessages)
+        assertEquals(SendWithoutSoundOption.ALWAYS.wireValue, updated.sendWithoutSound)
+        assertFalse(updated.suggestGhostModeBeforeViewingStory)
+        assertTrue(updated.sendReadMessagesLocked)
+        assertTrue(updated.sendReadStoriesLocked)
+        assertTrue(updated.sendOnlinePacketsLocked)
+        assertTrue(updated.sendUploadProgressLocked)
+        assertTrue(updated.sendOfflinePacketAfterOnlineLocked)
+
+        // Single-field helper preserves all other fields.
+        val flippedSingle = updated.withSendReadMessages(true)
+        assertTrue(flippedSingle.sendReadMessages)
+        assertEquals(updated.copy(sendReadMessages = true), flippedSingle)
+    }
 }

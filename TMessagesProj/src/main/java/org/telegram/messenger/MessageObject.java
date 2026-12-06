@@ -111,10 +111,6 @@ import org.telegram.ui.community.CommunityUtils;
 import org.telegram.ui.web.BotWebViewContainer;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 
-import one.ayugram.AyuConfig;
-import one.ayugram.core.AyuPolishPolicy;
-import one.ayugram.translator.AyuTranslateBridge;
-
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.StringReader;
@@ -136,6 +132,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import me.vkryl.core.BitwiseUtils;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
+import one.ayugram.translator.AyuTranslateBridge;
 
 public class MessageObject {
     private static final int MESSAGE_ID_RESERVED_BITS_MASK = 0x70000000;
@@ -3964,16 +3964,28 @@ public class MessageObject {
         if (!AyuConfig.getSettings().getFilterZalgo() || sb == null || sb.length() == 0) {
             return;
         }
-        String src = sb.toString();
-        if (!AyuPolishPolicy.containsZalgo(src)) {
+        if (!AyuPolishPolicy.containsZalgo(sb)) {
             return;
         }
+        applyAyuZalgoFilterUnchecked(sb);
+    }
+
+    // AyuGram
+    private static void applyAyuZalgoFilterUnchecked(@NonNull SpannableStringBuilder sb) {
+        String src = sb.toString();
         String filtered = AyuPolishPolicy.filterZalgo(src);
         int len = Math.min(src.length(), filtered.length());
-        for (int i = 0; i < len; i++) {
-            if (src.charAt(i) != filtered.charAt(i)) {
-                sb.replace(i, i + 1, "\u2060");
+        int i = 0;
+        while (i < len) {
+            if (src.charAt(i) == filtered.charAt(i)) {
+                i++;
+                continue;
             }
+            int runStart = i;
+            while (i < len && src.charAt(i) != filtered.charAt(i)) {
+                i++;
+            }
+            sb.replace(runStart, i, filtered, runStart, i);
         }
     }
 
@@ -3987,7 +3999,7 @@ public class MessageObject {
         }
         if (text instanceof Spanned) {
             SpannableStringBuilder sb = new SpannableStringBuilder(text);
-            applyAyuZalgoFilter(sb);
+            applyAyuZalgoFilterUnchecked(sb);
             return sb;
         }
         return AyuPolishPolicy.filterZalgo(text.toString());
@@ -3999,6 +4011,13 @@ public class MessageObject {
             return false;
         }
         if (!TextUtils.isEmpty(messageOwner.message) && AyuPolishPolicy.containsZalgo(messageOwner.message)) {
+            return true;
+        }
+        if (type == TYPE_STORY
+                && messageOwner.media != null
+                && messageOwner.media.storyItem != null
+                && !TextUtils.isEmpty(messageOwner.media.storyItem.caption)
+                && AyuPolishPolicy.containsZalgo(messageOwner.media.storyItem.caption)) {
             return true;
         }
         if (translated && messageOwner.translatedText != null && AyuPolishPolicy.containsZalgo(messageOwner.translatedText.text)) {
@@ -4036,10 +4055,11 @@ public class MessageObject {
             }
         }
         if (ayuZalgoFilteredCaption != wantFilter) {
-            ayuZalgoFilteredCaption = wantFilter;
-            if (caption != null && hasAnyAyuZalgoSourceText()) {
+            if (caption != null && !isRoundVideo() && hasAnyAyuZalgoSourceText()) {
                 generateCaption();
                 updated = true;
+            } else {
+                ayuZalgoFilteredCaption = wantFilter;
             }
         }
         return updated;
@@ -8026,17 +8046,20 @@ public class MessageObject {
     public void generateCaption() {
         if (isRoundVideo()) return;
         final boolean hideLinks = shouldHideLinks();
-        // AyuGram: stay consistent with ayuKeptOriginal so caption text and getEntities() never diverge
+        // AyuGram: stay consistent with ayuKeptOriginal and filterZalgo so caption never diverges
         final boolean wantKeepOriginal = ayuKeptOriginal;
+        final boolean wantFilterZalgo = AyuConfig.getSettings().getFilterZalgo();
         if (caption != null &&
             (translated && (messageOwner.translatedText != null || summarized && messageOwner.translatedSummaryText != null)) == captionTranslated &&
             summarized == captionSummarized &&
             hideLinks == captionLinksHidden &&
-            (!captionTranslated || captionSummarized || ayuCaptionKeptOriginal == wantKeepOriginal)
+            (!captionTranslated || captionSummarized || ayuCaptionKeptOriginal == wantKeepOriginal) &&
+            ayuZalgoFilteredCaption == wantFilterZalgo
         ) {
             return;
         }
         captionLinksHidden = hideLinks;
+        ayuZalgoFilteredCaption = wantFilterZalgo; // AyuGram
         String text = messageOwner.message;
         ArrayList<TLRPC.MessageEntity> entities = messageOwner.entities;
         boolean forceManualEntities = false;
@@ -8119,8 +8142,7 @@ public class MessageObject {
             addEntitiesToText(caption, useManualParse);
             caption = FormattedDateSpan.applyFormatedDateEntities(caption);
             // AyuGram
-            ayuZalgoFilteredCaption = AyuConfig.getSettings().getFilterZalgo();
-            if (ayuZalgoFilteredCaption) {
+            if (wantFilterZalgo) {
                 if (caption instanceof SpannableStringBuilder) {
                     applyAyuZalgoFilter((SpannableStringBuilder) caption);
                 } else {

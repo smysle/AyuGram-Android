@@ -98,24 +98,60 @@ object AyuFilterEngine {
                 if (ex.dialogId == dialogId) {
                     if (excludedIds == null) excludedIds = HashSet()
                     excludedIds.add(ex.filterId)
-                    AyuFilterBackupCodec.canonicalizeUuid(ex.filterId)?.let { excludedIds.add(it) }
+                    if (!AyuFilterBackupCodec.isCanonicalUuid(ex.filterId)) {
+                        AyuFilterBackupCodec.canonicalizeUuid(ex.filterId)?.let { excludedIds.add(it) }
+                    }
                 }
             }
         }
 
+        return matchesSharedRegexFilters(text, filters, excludedIds)
+    }
+
+    @JvmStatic
+    fun matchesRegexFiltersWithDialogExclusions(
+        dialogId: Long,
+        text: String,
+        filters: List<AyuRegexFilter>,
+        excludedFilterIdsForDialog: Set<String>?
+    ): Boolean {
+        if (text.isEmpty() || filters.isEmpty()) {
+            return false
+        }
+
+        // 1. Per-dialog filters first (exact Desktop evaluation order).
         for (filter in filters) {
-            if (filter.dialogId != null) continue
+            if (filter.dialogId != dialogId) continue
             if (!filter.enabled || filter.text.isEmpty()) continue
-            if (excludedIds != null) {
-                if (filter.id in excludedIds) continue
-                val canonical = AyuFilterBackupCodec.canonicalizeUuid(filter.id)
-                if (canonical != null && canonical in excludedIds) continue
-            }
             if (matchesSingleFilter(filter, text)) {
                 return true
             }
         }
 
+        // 2. Shared (global) filters next, skipping pre-indexed exclusions for this dialogId.
+        return matchesSharedRegexFilters(text, filters, excludedFilterIdsForDialog)
+    }
+
+    private fun matchesSharedRegexFilters(
+        text: String,
+        filters: List<AyuRegexFilter>,
+        excludedIds: Set<String>?
+    ): Boolean {
+        val hasExclusions = excludedIds != null && excludedIds.isNotEmpty()
+        for (filter in filters) {
+            if (filter.dialogId != null) continue
+            if (!filter.enabled || filter.text.isEmpty()) continue
+            if (hasExclusions) {
+                if (filter.id in excludedIds!!) continue
+                if (!AyuFilterBackupCodec.isCanonicalUuid(filter.id)) {
+                    val canonical = AyuFilterBackupCodec.canonicalizeUuid(filter.id)
+                    if (canonical != null && canonical in excludedIds) continue
+                }
+            }
+            if (matchesSingleFilter(filter, text)) {
+                return true
+            }
+        }
         return false
     }
 
@@ -128,10 +164,61 @@ object AyuFilterEngine {
         if (!settings.filtersEnabled || peerId == 0L) {
             return false
         }
-        if (peerId in settings.shadowBanIds) {
+        if (peerId in settings.shadowBanIdSet) {
             return true
         }
         return isUserBlocked && settings.hideFromBlocked
+    }
+
+    @JvmStatic
+    fun shouldFilterByPeer(
+        settings: AyuSettingsModel,
+        input: AyuFilterEvaluationInput,
+        blockedPeerIds: Set<Long>
+    ): Boolean {
+        // 1. Master gate & outgoing exemption.
+        if (!settings.filtersEnabled || input.isOutgoing) {
+            return false
+        }
+
+        val checkBlocked = settings.hideFromBlocked
+
+        // 2a. Direct sender (exempts direct DM where senderId == dialogId).
+        if (input.senderId != 0L && input.senderId != input.dialogId &&
+            isPeerBlockedOrShadowBanned(settings, input.senderId, checkBlocked && input.senderId in blockedPeerIds)
+        ) {
+            return true
+        }
+
+        // 2b. Forwarded original sender (no DM exemption).
+        if (input.forwardedFromId != 0L &&
+            isPeerBlockedOrShadowBanned(
+                settings,
+                input.forwardedFromId,
+                checkBlocked && input.forwardedFromId in blockedPeerIds
+            )
+        ) {
+            return true
+        }
+
+        // 2c. Inline via_bot_id.
+        if (input.viaBotId != 0L &&
+            isPeerBlockedOrShadowBanned(settings, input.viaBotId, checkBlocked && input.viaBotId in blockedPeerIds)
+        ) {
+            return true
+        }
+
+        // 2d. Replies to blocked or shadow-banned sender (works independently of hideFromBlocked, exempts DM peer).
+        if (settings.hideRepliesToBlocked &&
+            input.repliedToSenderId != 0L &&
+            input.repliedToSenderId != input.dialogId
+        ) {
+            if (input.repliedToSenderId in settings.shadowBanIdSet || input.repliedToSenderId in blockedPeerIds) {
+                return true
+            }
+        }
+
+        return false
     }
 
     @JvmStatic
@@ -142,60 +229,17 @@ object AyuFilterEngine {
         filters: List<AyuRegexFilter>,
         exclusions: Set<AyuFilterExclusion>
     ): Boolean {
-        // 1. Master gate: filtersEnabled gates everything (ShadowBan, blocked, replies-to-blocked, regex).
-        if (!settings.filtersEnabled) {
+        // 1. Master gate & outgoing exemption.
+        if (!settings.filtersEnabled || input.isOutgoing) {
             return false
         }
 
-        // 2. Outgoing messages are never filtered.
-        if (input.isOutgoing) {
-            return false
+        // 2. Blocked / ShadowBan checks run BEFORE filtersEnabledInChats.
+        if (shouldFilterByPeer(settings, input, blockedPeerIds)) {
+            return true
         }
 
-        val shadowBans = settings.shadowBanIds
-
-        // 3. Blocked / ShadowBan checks run BEFORE filtersEnabledInChats.
-        // 3a. Direct sender (exempts direct DM where senderId == dialogId).
-        if (input.senderId != 0L && input.senderId != input.dialogId) {
-            if (input.senderId in shadowBans) {
-                return true
-            }
-            if (settings.hideFromBlocked && input.senderId in blockedPeerIds) {
-                return true
-            }
-        }
-
-        // 3b. Forwarded original sender (no DM exemption).
-        if (input.forwardedFromId != 0L) {
-            if (input.forwardedFromId in shadowBans) {
-                return true
-            }
-            if (settings.hideFromBlocked && input.forwardedFromId in blockedPeerIds) {
-                return true
-            }
-        }
-
-        // 3c. Inline via_bot_id.
-        if (input.viaBotId != 0L) {
-            if (input.viaBotId in shadowBans) {
-                return true
-            }
-            if (settings.hideFromBlocked && input.viaBotId in blockedPeerIds) {
-                return true
-            }
-        }
-
-        // 3d. Replies to blocked or shadow-banned sender (works independently of hideFromBlocked, exempts DM peer).
-        if (settings.hideRepliesToBlocked &&
-            input.repliedToSenderId != 0L &&
-            input.repliedToSenderId != input.dialogId
-        ) {
-            if (input.repliedToSenderId in shadowBans || input.repliedToSenderId in blockedPeerIds) {
-                return true
-            }
-        }
-
-        // 4. Regex scope: broadcast channels always, other chats only when filtersEnabledInChats is true.
+        // 3. Regex scope: broadcast channels always, other chats only when filtersEnabledInChats is true.
         if (settings.filtersEnabledInChats || input.isBroadcastChannel) {
             return matchesRegexFilters(input.dialogId, input.text, filters, exclusions)
         }
@@ -301,29 +345,5 @@ object AyuFilterEngine {
             patternCache[key] = compiled
         }
         return compiled
-    }
-
-    private class RegexStepLimitExceededException : RuntimeException()
-
-    private class BoundedCharSequence(
-        private val delegate: CharSequence,
-        private val maxOps: Int
-    ) : CharSequence {
-        private var ops = 0
-
-        override val length: Int
-            get() = delegate.length
-
-        override fun get(index: Int): Char {
-            if (++ops > maxOps) {
-                throw RegexStepLimitExceededException()
-            }
-            return delegate[index]
-        }
-
-        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
-            BoundedCharSequence(delegate.subSequence(startIndex, endIndex), maxOps - ops)
-
-        override fun toString(): String = delegate.toString()
     }
 }

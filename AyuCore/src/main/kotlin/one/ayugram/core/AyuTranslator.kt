@@ -15,6 +15,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ThreadLocalRandom
@@ -46,13 +47,15 @@ data class AyuTranslationRequest @JvmOverloads constructor(
 data class AyuTranslationResult @JvmOverloads constructor(
     val ok: Boolean,
     val translatedText: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val retryable: Boolean = false
 )
 
 data class AyuModelsResult @JvmOverloads constructor(
     val ok: Boolean,
     val models: List<String> = emptyList(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val retryable: Boolean = false
 )
 
 data class AyuTranslatorSecrets @JvmOverloads constructor(
@@ -81,8 +84,8 @@ object AyuTranslatorProtocol {
     private const val MAX_HTML_OPEN_DEPTH = 64
 
     @JvmField
-    val DEEPL_FORMALITY_LANGUAGES: Set<String> = setOf(
-        "DE", "FR", "IT", "ES", "NL", "PL", "PT", "PT-BR", "PT-PT", "JA", "RU"
+    val DEEPL_FORMALITY_LANGUAGES: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf("DE", "FR", "IT", "ES", "NL", "PL", "PT", "PT-BR", "PT-PT", "JA", "RU")
     )
 
     private val CUSTOM_PROVIDERS: Set<String> = setOf("google", "yandex", "deepl", "llm")
@@ -667,7 +670,7 @@ object AyuTranslatorProtocol {
             return escapeHtml(text)
         }
         val validSpans = spans.filter {
-            it.start >= 0 && it.length > 0 && it.start + it.length <= text.length && it.tag.isNotEmpty()
+            it.start >= 0 && it.length > 0 && it.start <= text.length && it.length <= text.length - it.start && it.tag.isNotEmpty()
         }.sortedWith(
             compareBy<AyuTextSpan> { it.start }
                 .thenByDescending { it.length }
@@ -812,34 +815,33 @@ object AyuTranslatorProtocol {
                             }
                             i = close + 1
                             continue
-                        } else if (!parsed.isSelfClosing && openStack.size < MAX_HTML_OPEN_DEPTH) {
-                            val attrs = parseTagAttributes(parsed.rawAttrs)
-                            val idNum = (attrs["data-id"] ?: attrs["id"])?.toIntOrNull() ?: -1
-                            val sourceMatch = if (idNum >= 0) sourceByIndex[idNum] else null
-                            val rawHref = attrs["href"]?.let { unescapeHtml(it) }
-                            val safeHref = sourceMatch?.href ?: rawHref?.takeIf { isSafeHref(it) }
-                            val classAttr = attrs["class"] ?: ""
-                            val langFromClass = if (classAttr.startsWith("language-")) {
-                                classAttr.substring("language-".length)
-                            } else {
-                                null
-                            }
-                            val lang = sourceMatch?.language ?: langFromClass
-                            val noTranslate = sourceMatch?.noTranslate
-                                ?: attrs["translate"].equals("no", ignoreCase = true)
-                            openStack.add(
-                                OpenTag(
-                                    tagName = name,
-                                    startOffset = outText.length,
-                                    sourceIndex = if (sourceMatch != null) idNum else -1,
-                                    href = safeHref,
-                                    language = lang,
-                                    noTranslate = noTranslate
+                        } else {
+                            if (!parsed.isSelfClosing && openStack.size < MAX_HTML_OPEN_DEPTH) {
+                                val attrs = parseTagAttributes(parsed.rawAttrs)
+                                val idNum = (attrs["data-id"] ?: attrs["id"])?.toIntOrNull() ?: -1
+                                val sourceMatch = if (idNum >= 0) sourceByIndex[idNum] else null
+                                val rawHref = attrs["href"]?.let { unescapeHtml(it) }
+                                val safeHref = sourceMatch?.href ?: rawHref?.takeIf { isSafeHref(it) }
+                                val classAttr = attrs["class"] ?: ""
+                                val langFromClass = if (classAttr.startsWith("language-")) {
+                                    classAttr.substring("language-".length)
+                                } else {
+                                    null
+                                }
+                                val lang = sourceMatch?.language ?: langFromClass
+                                val noTranslate = sourceMatch?.noTranslate
+                                    ?: attrs["translate"].equals("no", ignoreCase = true)
+                                openStack.add(
+                                    OpenTag(
+                                        tagName = name,
+                                        startOffset = outText.length,
+                                        sourceIndex = if (sourceMatch != null) idNum else -1,
+                                        href = safeHref,
+                                        language = lang,
+                                        noTranslate = noTranslate
+                                    )
                                 )
-                            )
-                            i = close + 1
-                            continue
-                        } else if (parsed.isSelfClosing) {
+                            }
                             i = close + 1
                             continue
                         }
@@ -935,9 +937,9 @@ object AyuTranslatorProtocol {
             val uri = URI(raw)
             val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
             if (scheme != "http" && scheme != "https") return null
-            if (uri.host.isNullOrBlank() && uri.rawAuthority.isNullOrBlank()) return null
+            if (uri.host.isNullOrBlank()) return null
             uri
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -988,7 +990,7 @@ object AyuTranslatorProtocol {
                 sb.append('#').append(uri.rawFragment)
             }
             sb.toString()
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             val strippedAuth = rawUrl.replace(MALFORMED_URL_USERINFO_REGEX) { match ->
                 val userInfo = match.groupValues[1]
                 val colonIdx = userInfo.indexOf(':')
@@ -1018,7 +1020,9 @@ object AyuTranslatorProtocol {
         if (body.isBlank()) return null
         return try {
             JsonParser.parseString(body)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
+            null
+        } catch (_: StackOverflowError) {
             null
         }
     }
@@ -1234,9 +1238,12 @@ class AyuTranslatorClient @JvmOverloads constructor(
         const val MAX_RESPONSE_BYTES: Int = 4 * 1024 * 1024
         const val MAX_MODELS_RESPONSE_BYTES: Int = 8 * 1024 * 1024
         const val MAX_CACHE_ENTRIES: Int = 500
+        const val MAX_CACHE_CHARS: Int = 2_000_000
+        const val MAX_SINGLE_CACHE_ENTRY_CHARS: Int = 32_768
         private const val MAX_ERROR_BODY_BYTES: Int = 64 * 1024
         private const val MAX_RETRIES_STANDARD: Int = 3
         private const val MAX_RETRIES_LLM: Int = 4
+        private const val MAX_REDIRECT_HOPS: Int = 2
     }
 
     internal var googleEndpointUrl: String = AyuTranslatorProtocol.GOOGLE_TRANSLATE_URL
@@ -1249,16 +1256,43 @@ class AyuTranslatorClient @JvmOverloads constructor(
     private val llmKeyIndex = AtomicInteger(0)
 
     private val cacheLock = Any()
-    private val lruCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
-            size > MAX_CACHE_ENTRIES
-    }
+    private var cachedChars: Int = 0
+    private val lruCache = LinkedHashMap<String, String>(64, 0.75f, true)
 
     fun clearCache() {
         synchronized(cacheLock) {
             lruCache.clear()
+            cachedChars = 0
         }
     }
+
+    private fun putCacheLocked(key: String, value: String) {
+        val valueLen = value.length
+        if (valueLen > MAX_SINGLE_CACHE_ENTRY_CHARS) {
+            val prev = lruCache.remove(key)
+            if (prev != null) {
+                cachedChars -= prev.length
+            }
+            return
+        }
+        val prev = lruCache.put(key, value)
+        if (prev != null) {
+            cachedChars -= prev.length
+        }
+        cachedChars += valueLen
+        val it = lruCache.entries.iterator()
+        while (it.hasNext() && (lruCache.size > MAX_CACHE_ENTRIES || cachedChars > MAX_CACHE_CHARS)) {
+            val eldest = it.next()
+            cachedChars -= eldest.value.length
+            it.remove()
+        }
+        if (cachedChars < 0) {
+            cachedChars = 0
+        }
+    }
+
+    internal fun getCacheStatsForTesting(): Pair<Int, Int> =
+        synchronized(cacheLock) { lruCache.size to cachedChars }
 
     fun translate(
         settings: AyuSettingsModel,
@@ -1316,14 +1350,21 @@ class AyuTranslatorClient @JvmOverloads constructor(
             )
             if (resp.statusCode !in 200..299) {
                 val detail = formatHttpError(resp.statusCode, resp.body, endpoint, secrets)
-                AyuModelsResult(ok = false, errorMessage = detail)
+                AyuModelsResult(
+                    ok = false,
+                    errorMessage = detail,
+                    retryable = isRetryableStatus(resp.statusCode)
+                )
             } else {
                 val models = AyuTranslatorProtocol.parseLlmModelsResponse(resp.body)
                 AyuModelsResult(ok = true, models = models)
             }
-        } catch (t: Throwable) {
-            val msg = AyuTranslatorProtocol.sanitizeError(t.message ?: t.javaClass.simpleName, secrets)
-            AyuModelsResult(ok = false, errorMessage = msg)
+        } catch (e: RedirectBlockedException) {
+            val msg = AyuTranslatorProtocol.sanitizeError(e.message ?: "Redirect blocked", secrets)
+            AyuModelsResult(ok = false, errorMessage = msg, retryable = false)
+        } catch (e: Exception) {
+            val msg = AyuTranslatorProtocol.sanitizeError(e.message ?: e.javaClass.simpleName, secrets)
+            AyuModelsResult(ok = false, errorMessage = msg, retryable = true)
         }
     }
 
@@ -1357,6 +1398,7 @@ class AyuTranslatorClient @JvmOverloads constructor(
 
         val maxRetries = if (provider == "llm") MAX_RETRIES_LLM else MAX_RETRIES_STANDARD
         var lastError = "Translation failed"
+        var lastRetryable = false
 
         for (attempt in 0..maxRetries) {
             val outcome = when (provider) {
@@ -1370,13 +1412,14 @@ class AyuTranslatorClient @JvmOverloads constructor(
             if (outcome.ok && outcome.translatedText != null) {
                 if (cacheKey != null) {
                     synchronized(cacheLock) {
-                        lruCache[cacheKey] = outcome.translatedText
+                        putCacheLocked(cacheKey, outcome.translatedText)
                     }
                 }
                 return AyuTranslationResult(ok = true, translatedText = outcome.translatedText)
             }
 
             lastError = outcome.errorMessage ?: "Translation failed"
+            lastRetryable = outcome.retryable
             if (!outcome.retryable || attempt >= maxRetries) {
                 break
             }
@@ -1387,12 +1430,12 @@ class AyuTranslatorClient @JvmOverloads constructor(
                     Thread.sleep(backoffMs)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    return AyuTranslationResult(ok = false, errorMessage = "Translation interrupted")
+                    return AyuTranslationResult(ok = false, errorMessage = "Translation interrupted", retryable = true)
                 }
             }
         }
 
-        return AyuTranslationResult(ok = false, errorMessage = lastError)
+        return AyuTranslationResult(ok = false, errorMessage = lastError, retryable = lastRetryable)
     }
 
     private data class AttemptOutcome(
@@ -1436,11 +1479,17 @@ class AyuTranslatorClient @JvmOverloads constructor(
                 ?: return AttemptOutcome(ok = false, retryable = true, errorMessage = "Empty Google Translate response")
             val finalText = if (request.htmlMode) parsed else AyuTranslatorProtocol.unescapeHtml(parsed)
             AttemptOutcome(ok = true, translatedText = finalText)
-        } catch (t: Throwable) {
+        } catch (e: RedirectBlockedException) {
+            AttemptOutcome(
+                ok = false,
+                retryable = false,
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: "Redirect blocked", secrets)
+            )
+        } catch (e: Exception) {
             AttemptOutcome(
                 ok = false,
                 retryable = true,
-                errorMessage = AyuTranslatorProtocol.sanitizeError(t.message ?: t.javaClass.simpleName, secrets)
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: e.javaClass.simpleName, secrets)
             )
         }
     }
@@ -1481,11 +1530,17 @@ class AyuTranslatorClient @JvmOverloads constructor(
             val parsed = AyuTranslatorProtocol.parseYandexResponse(resp.body)
                 ?: return AttemptOutcome(ok = false, retryable = true, errorMessage = "Empty Yandex Translate response")
             AttemptOutcome(ok = true, translatedText = parsed)
-        } catch (t: Throwable) {
+        } catch (e: RedirectBlockedException) {
+            AttemptOutcome(
+                ok = false,
+                retryable = false,
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: "Redirect blocked", secrets)
+            )
+        } catch (e: Exception) {
             AttemptOutcome(
                 ok = false,
                 retryable = true,
-                errorMessage = AyuTranslatorProtocol.sanitizeError(t.message ?: t.javaClass.simpleName, secrets)
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: e.javaClass.simpleName, secrets)
             )
         }
     }
@@ -1552,11 +1607,17 @@ class AyuTranslatorClient @JvmOverloads constructor(
             val parsed = AyuTranslatorProtocol.parseDeepLResponse(resp.body, isDeepLx)
                 ?: return AttemptOutcome(ok = false, retryable = true, errorMessage = "Empty DeepL response")
             AttemptOutcome(ok = true, translatedText = parsed)
-        } catch (t: Throwable) {
+        } catch (e: RedirectBlockedException) {
+            AttemptOutcome(
+                ok = false,
+                retryable = false,
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: "Redirect blocked", secrets)
+            )
+        } catch (e: Exception) {
             AttemptOutcome(
                 ok = false,
                 retryable = true,
-                errorMessage = AyuTranslatorProtocol.sanitizeError(t.message ?: t.javaClass.simpleName, secrets)
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: e.javaClass.simpleName, secrets)
             )
         }
     }
@@ -1619,11 +1680,17 @@ class AyuTranslatorClient @JvmOverloads constructor(
             val parsed = AyuTranslatorProtocol.parseLlmResponse(resp.body, format)
                 ?: return AttemptOutcome(ok = false, retryable = true, errorMessage = "Empty LLM response")
             AttemptOutcome(ok = true, translatedText = parsed)
-        } catch (t: Throwable) {
+        } catch (e: RedirectBlockedException) {
+            AttemptOutcome(
+                ok = false,
+                retryable = false,
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: "Redirect blocked", secrets)
+            )
+        } catch (e: Exception) {
             AttemptOutcome(
                 ok = false,
                 retryable = true,
-                errorMessage = AyuTranslatorProtocol.sanitizeError(t.message ?: t.javaClass.simpleName, secrets)
+                errorMessage = AyuTranslatorProtocol.sanitizeError(e.message ?: e.javaClass.simpleName, secrets)
             )
         }
     }
@@ -1639,6 +1706,8 @@ class AyuTranslatorClient @JvmOverloads constructor(
         }
     }
 
+    private class RedirectBlockedException(message: String) : IOException(message)
+
     private data class HttpResponse(val statusCode: Int, val body: String)
 
     private fun executeHttp(
@@ -1649,49 +1718,118 @@ class AyuTranslatorClient @JvmOverloads constructor(
         readTimeout: Int,
         maxResponseBytes: Int
     ): HttpResponse {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection)
-        try {
-            conn.requestMethod = method
-            conn.connectTimeout = connectTimeoutMs
-            conn.readTimeout = readTimeout
-            conn.instanceFollowRedirects = true
-            conn.useCaches = false
-            for ((k, v) in headers) {
-                conn.setRequestProperty(k, v)
-            }
-            if (bodyBytes != null) {
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Length", bodyBytes.size.toString())
-                conn.outputStream.use { os ->
-                    os.write(bodyBytes)
-                    os.flush()
+        var currentUrl = urlString
+        var currentMethod = method
+        var currentBody = bodyBytes
+        var currentHeaders = headers
+
+        for (hop in 0..MAX_REDIRECT_HOPS) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection)
+            try {
+                conn.requestMethod = currentMethod
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = readTimeout
+                conn.instanceFollowRedirects = false
+                conn.useCaches = false
+                for ((k, v) in currentHeaders) {
+                    conn.setRequestProperty(k, v)
                 }
+                if (currentBody != null) {
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Length", currentBody.size.toString())
+                    conn.outputStream.use { os ->
+                        os.write(currentBody)
+                        os.flush()
+                    }
+                }
+                val statusCode = try {
+                    conn.responseCode
+                } catch (retryEx: HttpRetryException) {
+                    return HttpResponse(retryEx.responseCode(), retryEx.reason ?: retryEx.message ?: "")
+                }
+                if (isRedirectStatus(statusCode)) {
+                    val nextUrl = resolveAllowedRedirectUrl(currentUrl, conn.getHeaderField("Location"), statusCode, hop)
+                    if (statusCode != 307 && statusCode != 308 && currentMethod != "GET" && currentMethod != "HEAD") {
+                        currentMethod = "GET"
+                        currentBody = null
+                        currentHeaders = currentHeaders.filterKeys { !it.equals("Content-Type", ignoreCase = true) }
+                    }
+                    currentUrl = nextUrl
+                    continue
+                }
+                val isSuccess = statusCode in 200..299
+                val limit = if (isSuccess) maxResponseBytes else MAX_ERROR_BODY_BYTES
+                val contentLength = parseContentLengthHeader(conn.getHeaderField("Content-Length"))
+                if (isSuccess && contentLength > limit) {
+                    throw IOException("Response content length $contentLength exceeds limit $limit")
+                }
+                val stream = if (isSuccess) {
+                    conn.inputStream
+                } else {
+                    conn.errorStream
+                }
+                val rawBody = if (stream != null) {
+                    readStreamWithCap(stream, limit, throwOnExceed = isSuccess)
+                } else {
+                    ByteArray(0)
+                }
+                return HttpResponse(statusCode, String(rawBody, StandardCharsets.UTF_8))
+            } finally {
+                conn.disconnect()
             }
-            val statusCode = try {
-                conn.responseCode
-            } catch (retryEx: HttpRetryException) {
-                return HttpResponse(retryEx.responseCode(), retryEx.reason ?: retryEx.message ?: "")
-            }
-            val isSuccess = statusCode in 200..299
-            val limit = if (isSuccess) maxResponseBytes else MAX_ERROR_BODY_BYTES
-            val contentLength = conn.contentLengthLong
-            if (isSuccess && contentLength > limit) {
-                throw IOException("Response content length $contentLength exceeds limit $limit")
-            }
-            val stream = if (isSuccess) {
-                conn.inputStream
-            } else {
-                conn.errorStream
-            }
-            val rawBody = if (stream != null) {
-                readStreamWithCap(stream, limit, throwOnExceed = isSuccess)
-            } else {
-                ByteArray(0)
-            }
-            return HttpResponse(statusCode, String(rawBody, StandardCharsets.UTF_8))
-        } finally {
-            conn.disconnect()
         }
+        throw RedirectBlockedException("Redirect blocked (HTTP 30x): too many redirects")
+    }
+
+    private fun isRedirectStatus(statusCode: Int): Boolean =
+        statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308
+
+    internal fun resolveAllowedRedirectUrl(
+        currentUrl: String,
+        locationHeader: String?,
+        statusCode: Int,
+        hop: Int
+    ): String {
+        if (hop >= MAX_REDIRECT_HOPS) {
+            throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): too many redirects")
+        }
+        val rawLocation = locationHeader?.trim()
+        if (rawLocation.isNullOrEmpty()) {
+            throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): missing Location")
+        }
+        val currentUri = try {
+            URI(currentUrl)
+        } catch (_: Exception) {
+            throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): invalid base URL")
+        }
+        val redirectUri = try {
+            currentUri.resolve(rawLocation)
+        } catch (_: Exception) {
+            throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): invalid Location")
+        }
+        val currentScheme = currentUri.scheme?.lowercase(Locale.ROOT)
+        val redirectScheme = redirectUri.scheme?.lowercase(Locale.ROOT)
+        if (redirectScheme != "http" && redirectScheme != "https") {
+            throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): unsupported scheme")
+        }
+        if (currentScheme == "https" && redirectScheme != "https") {
+            throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): HTTPS downgrade")
+        }
+        val currentHost = currentUri.host
+        val redirectHost = redirectUri.host
+        if (currentHost.isNullOrBlank() || redirectHost.isNullOrBlank() ||
+            !redirectHost.equals(currentHost, ignoreCase = true)
+        ) {
+            throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): cross-host redirect")
+        }
+        if (currentScheme == redirectScheme) {
+            val currentPort = if (currentUri.port != -1) currentUri.port else if (currentScheme == "https") 443 else 80
+            val redirectPort = if (redirectUri.port != -1) redirectUri.port else if (redirectScheme == "https") 443 else 80
+            if (currentPort != redirectPort) {
+                throw RedirectBlockedException("Redirect blocked (HTTP $statusCode): cross-port redirect")
+            }
+        }
+        return redirectUri.toASCIIString()
     }
 
     private fun readStreamWithCap(
@@ -1740,7 +1878,10 @@ class AyuTranslatorClient @JvmOverloads constructor(
     }
 
     private fun isRetryableStatus(statusCode: Int): Boolean =
-        statusCode != 400 && statusCode != 401 && statusCode != 403 && statusCode != 404
+        statusCode == 408 || statusCode == 429 || statusCode in 500..599
+
+    internal fun parseContentLengthHeader(raw: String?): Long =
+        raw?.trim()?.toLongOrNull() ?: -1L
 
     private fun percentEncodeForm(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
@@ -1760,13 +1901,6 @@ class AyuTranslatorClient @JvmOverloads constructor(
 
     private fun sha1Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(StandardCharsets.UTF_8))
-        val digits = "0123456789abcdef"
-        val chars = CharArray(digest.size * 2)
-        for (i in digest.indices) {
-            val v = digest[i].toInt() and 0xFF
-            chars[i * 2] = digits[v ushr 4]
-            chars[i * 2 + 1] = digits[v and 0x0F]
-        }
-        return String(chars)
+        return bytesToHex(digest)
     }
 }

@@ -58,14 +58,14 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TranslateAlert2;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
-import one.ayugram.translator.AyuTranslateBridge;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Timer;
+
+import one.ayugram.translator.AyuTranslateBridge;
 
 public class LanguageSelectActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 

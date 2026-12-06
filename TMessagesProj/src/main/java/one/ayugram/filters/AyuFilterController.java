@@ -9,6 +9,7 @@ import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.DispatchQueue;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -22,6 +23,7 @@ import org.telegram.tgnet.tl.TL_keyboard;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import one.ayugram.AyuConfig;
 import one.ayugram.core.AyuFilterApplyPlan;
@@ -43,7 +46,7 @@ import one.ayugram.core.AyuSettingsModel;
 import one.ayugram.data.AyuHistoryDatabase;
 
 /**
- * Thread-safe per-account controller for AyuGram M2 message filters, ShadowBan,
+ * Thread-safe per-account controller for AyuGram message filters, ShadowBan,
  * blocked-user hiding, and Filter Backup v2 import/export.
  *
  * <p>Read paths ({@link #isMessageFiltered}, {@link #getRevision}, {@link #isShadowBanned})
@@ -53,13 +56,17 @@ import one.ayugram.data.AyuHistoryDatabase;
 public final class AyuFilterController {
     private static final long BLOCKED_FETCH_COOLDOWN_MS = 15_000L;
 
-    private static final AyuFilterController[] INSTANCES = new AyuFilterController[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final AtomicReferenceArray<AyuFilterController> INSTANCES =
+            new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+    private static final DispatchQueue ayuFilterQueue = new DispatchQueue("ayuFilterQueue");
     private static final AtomicInteger REVISION = new AtomicInteger(1);
     private static final Object DB_LOCK = new Object();
+    private static final AtomicBoolean dbLoadScheduled = new AtomicBoolean(false);
 
     private static volatile boolean dbLoaded = false;
     private static volatile List<AyuRegexFilter> cachedFilters = Collections.emptyList();
     private static volatile Set<AyuFilterExclusion> cachedExclusions = Collections.emptySet();
+    private static volatile Map<Long, Set<String>> cachedExclusionsByDialog = Collections.emptyMap();
 
     private final int currentAccount;
     private final AtomicBoolean blockedObserverRegistered = new AtomicBoolean(false);
@@ -86,25 +93,40 @@ public final class AyuFilterController {
         if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
             account = 0;
         }
-        AyuFilterController instance = INSTANCES[account];
+        AyuFilterController instance = INSTANCES.get(account);
         if (instance == null) {
             synchronized (AyuFilterController.class) {
-                instance = INSTANCES[account];
+                instance = INSTANCES.get(account);
                 if (instance == null) {
                     instance = new AyuFilterController(account);
-                    INSTANCES[account] = instance;
+                    INSTANCES.set(account, instance);
                 }
             }
         }
         return instance;
     }
 
+    public static void warmUpAsync() {
+        scheduleLoadFromDatabaseAsync(-1);
+    }
+
     public int getRevision() {
         return REVISION.get();
     }
 
-    public void ensureLoaded() {
+    public void ensureLoadedAsync() {
         if (!dbLoaded) {
+            scheduleLoadFromDatabaseAsync(currentAccount);
+        }
+        syncBlockedPeersFromController();
+    }
+
+    private void ensureLoadedInternal() {
+        if (!dbLoaded) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                ensureLoadedAsync();
+                return;
+            }
             synchronized (DB_LOCK) {
                 if (!dbLoaded) {
                     loadFromDatabaseLocked();
@@ -114,13 +136,48 @@ public final class AyuFilterController {
         syncBlockedPeersFromController();
     }
 
-    public void reload() {
-        synchronized (DB_LOCK) {
-            loadFromDatabaseLocked();
-        }
+    public void notifySettingsChanged() {
         syncBlockedPeersFromController();
         REVISION.incrementAndGet();
         postFiltersUpdated();
+    }
+
+    public void reloadAsync(@Nullable Runnable onDone) {
+        ayuFilterQueue.postRunnable(() -> {
+            synchronized (DB_LOCK) {
+                loadFromDatabaseLocked();
+            }
+            syncBlockedPeersFromController();
+            REVISION.incrementAndGet();
+            postFiltersUpdated();
+            if (onDone != null) {
+                AndroidUtilities.runOnUIThread(onDone);
+            }
+        });
+    }
+
+    private static void scheduleLoadFromDatabaseAsync(int notifyAccount) {
+        if (dbLoaded || !dbLoadScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        ayuFilterQueue.postRunnable(() -> {
+            boolean loadedNow = false;
+            try {
+                synchronized (DB_LOCK) {
+                    if (!dbLoaded) {
+                        loadFromDatabaseLocked();
+                        loadedNow = dbLoaded;
+                    }
+                }
+            } finally {
+                dbLoadScheduled.set(false);
+            }
+            if (loadedNow) {
+                REVISION.incrementAndGet();
+                int targetAccount = notifyAccount >= 0 ? notifyAccount : UserConfig.selectedAccount;
+                postFiltersUpdatedGlobal(targetAccount);
+            }
+        });
     }
 
     public void syncBlockedPeersFromController() {
@@ -138,9 +195,9 @@ public final class AyuFilterController {
                 try {
                     NotificationCenter.getInstance(currentAccount)
                             .addObserver(blockedUsersObserver, NotificationCenter.blockedUsersDidLoad);
-                } catch (Throwable t) {
+                } catch (Exception e) {
                     blockedObserverRegistered.set(false);
-                    FileLog.e("AyuFilterController: addObserver(blockedUsersDidLoad) failed", t);
+                    FileLog.e("AyuFilterController: addObserver(blockedUsersDidLoad) failed", e);
                 }
             };
             if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -192,8 +249,8 @@ public final class AyuFilterController {
                     mc.getBlockedPeers(false);
                 }
             }
-        } catch (Throwable t) {
-            FileLog.e("AyuFilterController: syncBlockedPeersOnUiThread failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuFilterController: syncBlockedPeersOnUiThread failed", e);
         }
     }
 
@@ -201,7 +258,7 @@ public final class AyuFilterController {
         if (peerId == 0L) {
             return false;
         }
-        return AyuConfig.getSettings().getShadowBanIds().contains(peerId);
+        return AyuConfig.getSettings().getShadowBanIdSet().contains(peerId);
     }
 
     public boolean toggleShadowBan(long peerId) {
@@ -238,37 +295,54 @@ public final class AyuFilterController {
     }
 
     public boolean isMessageFiltered(@Nullable MessageObject msg) {
-        return isMessageFiltered(msg, null, (Utilities.CallbackReturn<MessageObject, MessageObject>) null);
-    }
-
-    public boolean isMessageFiltered(
-            @Nullable MessageObject msg,
-            @Nullable MessageObject.GroupedMessages group,
-            @Nullable MessageObject resolvedReply
-    ) {
-        if (resolvedReply == null) {
-            return isMessageFiltered(msg, group, (Utilities.CallbackReturn<MessageObject, MessageObject>) null);
+        if (msg == null || msg.messageOwner == null) {
+            return false;
         }
-        return isMessageFiltered(msg, group, sibling ->
-                (sibling == msg || (msg != null && sibling != null && sibling.getId() == msg.getId()))
-                        ? resolvedReply
-                        : null
-        );
+        return isMessageFiltered(msg.getDialogId(), msg, null, null);
     }
 
     public boolean isMessageFiltered(
-            @Nullable MessageObject msg,
-            @Nullable MessageObject.GroupedMessages group,
+            long dialogId,
+            @Nullable MessageObject primary,
+            @Nullable List<MessageObject> groupMessages,
             @Nullable Utilities.CallbackReturn<MessageObject, MessageObject> replyResolver
     ) {
         AyuSettingsModel settings = AyuConfig.getSettings();
-        if (!settings.getFiltersEnabled() || msg == null || msg.messageOwner == null) {
+        if (!settings.getFiltersEnabled()) {
             return false;
         }
+        boolean hasGroup = groupMessages != null && !groupMessages.isEmpty();
+        if (primary == null && !hasGroup) {
+            return false;
+        }
+
+        long effectiveDialogId = dialogId;
+        if (effectiveDialogId == 0L && primary != null) {
+            effectiveDialogId = primary.getDialogId();
+        }
+        if (effectiveDialogId == 0L && hasGroup) {
+            for (int i = 0, n = groupMessages.size(); i < n; i++) {
+                MessageObject sibling = groupMessages.get(i);
+                if (sibling != null) {
+                    effectiveDialogId = sibling.getDialogId();
+                    if (effectiveDialogId != 0L) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (effectiveDialogId == 0L) {
+            return false;
+        }
+
         if (!dbLoaded) {
-            synchronized (DB_LOCK) {
-                if (!dbLoaded) {
-                    loadFromDatabaseLocked();
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                scheduleLoadFromDatabaseAsync(currentAccount);
+            } else {
+                synchronized (DB_LOCK) {
+                    if (!dbLoaded) {
+                        loadFromDatabaseLocked();
+                    }
                 }
             }
         }
@@ -276,125 +350,186 @@ public final class AyuFilterController {
             syncBlockedPeersFromController();
         }
 
-        long dialogId = msg.getDialogId();
         long selfUserId = UserConfig.getInstance(currentAccount).getClientUserId();
-        if (msg.isOut() || (selfUserId != 0L && dialogId == selfUserId)) {
+        if (selfUserId != 0L && effectiveDialogId == selfUserId) {
             return false;
         }
 
-        boolean isBroadcast = isBroadcastDialog(dialogId);
+        boolean isBroadcast = isBroadcastDialog(effectiveDialogId);
         Set<Long> blockedPeers = blockedPeerIdsSnapshot;
         List<AyuRegexFilter> filters = cachedFilters;
-        Set<AyuFilterExclusion> exclusions = cachedExclusions;
+        Set<String> excludedIdsForDialog = cachedExclusionsByDialog.get(effectiveDialogId);
 
-        if (group != null && group.messages != null && !group.messages.isEmpty()) {
-            ArrayList<MessageObject> siblings = group.messages;
-            for (int i = 0, n = siblings.size(); i < n; i++) {
-                MessageObject sibling = siblings.get(i);
-                if (sibling == null || sibling.messageOwner == null) {
-                    continue;
-                }
-                MessageObject siblingReply = replyResolver != null ? replyResolver.run(sibling) : null;
-                if (evaluateSingleItem(settings, sibling, isBroadcast, selfUserId, blockedPeers, filters, exclusions, siblingReply)) {
-                    return true;
-                }
+        if (!hasGroup) {
+            if (primary == null || primary.messageOwner == null || primary.isOut()) {
+                return false;
             }
-
-            if (settings.getFiltersEnabledInChats() || isBroadcast) {
-                StringBuilder combined = new StringBuilder();
-                for (int i = 0, n = siblings.size(); i < n; i++) {
-                    MessageObject sibling = siblings.get(i);
-                    if (sibling == null || sibling.messageOwner == null) {
-                        continue;
-                    }
-                    String part = extractMessageText(sibling).trim();
-                    if (!part.isEmpty()) {
-                        if (combined.length() > 0) {
-                            combined.append('\n');
-                        }
-                        combined.append(part);
-                    }
-                }
-                if (combined.length() > 0
-                        && AyuFilterEngine.matchesRegexFilters(dialogId, combined.toString(), filters, exclusions)) {
-                    return true;
+            MessageObject resolvedReply = replyResolver != null ? replyResolver.run(primary) : null;
+            if (evaluatePeerOnly(settings, primary, effectiveDialogId, isBroadcast, selfUserId, blockedPeers, resolvedReply)) {
+                return true;
+            }
+            if ((settings.getFiltersEnabledInChats() || isBroadcast) && !filters.isEmpty()) {
+                String text = extractMessageText(primary);
+                if (!text.isEmpty()) {
+                    return AyuFilterEngine.matchesRegexFiltersWithDialogExclusions(
+                            effectiveDialogId,
+                            text,
+                            filters,
+                            excludedIdsForDialog
+                    );
                 }
             }
             return false;
         }
 
-        MessageObject resolvedReply = replyResolver != null ? replyResolver.run(msg) : null;
-        return evaluateSingleItem(settings, msg, isBroadcast, selfUserId, blockedPeers, filters, exclusions, resolvedReply);
+        boolean primaryInGroup = false;
+        int primaryId = primary != null ? primary.getId() : 0;
+        if (primary != null) {
+            for (int i = 0, n = groupMessages.size(); i < n; i++) {
+                MessageObject sibling = groupMessages.get(i);
+                if (sibling == primary || (sibling != null && primaryId != 0 && sibling.getId() == primaryId)) {
+                    primaryInGroup = true;
+                    break;
+                }
+            }
+        }
+
+        // Pass 1: peer / shadowban / blocked / reply checks across every unique non-outgoing sibling.
+        if (primary != null && !primaryInGroup && primary.messageOwner != null && !primary.isOut()) {
+            MessageObject primaryReply = replyResolver != null ? replyResolver.run(primary) : null;
+            if (evaluatePeerOnly(settings, primary, effectiveDialogId, isBroadcast, selfUserId, blockedPeers, primaryReply)) {
+                return true;
+            }
+        }
+        for (int i = 0, n = groupMessages.size(); i < n; i++) {
+            MessageObject sibling = groupMessages.get(i);
+            if (sibling == null || sibling.messageOwner == null || sibling.isOut()) {
+                continue;
+            }
+            MessageObject siblingReply = replyResolver != null ? replyResolver.run(sibling) : null;
+            if (evaluatePeerOnly(settings, sibling, effectiveDialogId, isBroadcast, selfUserId, blockedPeers, siblingReply)) {
+                return true;
+            }
+        }
+
+        // Pass 2: single-pass regex evaluation over combined album captions (fixes reversed filters & avoids 2x regex work).
+        if ((settings.getFiltersEnabledInChats() || isBroadcast) && !filters.isEmpty()) {
+            String singleText = null;
+            StringBuilder combined = null;
+            if (primary != null && !primaryInGroup && primary.messageOwner != null && !primary.isOut()) {
+                String part = extractMessageText(primary);
+                if (!part.trim().isEmpty()) {
+                    singleText = part;
+                }
+            }
+            for (int i = 0, n = groupMessages.size(); i < n; i++) {
+                MessageObject sibling = groupMessages.get(i);
+                if (sibling == null || sibling.messageOwner == null || sibling.isOut()) {
+                    continue;
+                }
+                String part = extractMessageText(sibling);
+                String trimmed = part.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                if (singleText == null && combined == null) {
+                    singleText = part;
+                } else {
+                    if (combined == null) {
+                        combined = new StringBuilder(singleText.length() + trimmed.length() + 1);
+                        combined.append(singleText.trim());
+                    }
+                    combined.append('\n').append(trimmed);
+                }
+            }
+            String finalText = combined != null ? combined.toString() : singleText;
+            if (finalText != null && !finalText.isEmpty()) {
+                return AyuFilterEngine.matchesRegexFiltersWithDialogExclusions(
+                        effectiveDialogId,
+                        finalText,
+                        filters,
+                        excludedIdsForDialog
+                );
+            }
+        }
+
+        return false;
     }
 
     @NonNull
     public List<AyuRegexFilter> getAllFilters() {
-        ensureLoaded();
+        ensureLoadedInternal();
         return cachedFilters;
     }
 
+    public void saveFilterAsync(@NonNull AyuRegexFilter filter, @Nullable Runnable onDone) {
+        ayuFilterQueue.postRunnable(() -> {
+            saveFilterSync(filter);
+            if (onDone != null) {
+                AndroidUtilities.runOnUIThread(onDone);
+            }
+        });
+    }
+
+    private void saveFilterSync(@NonNull AyuRegexFilter filter) {
+        synchronized (DB_LOCK) {
+            AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
+            if (db != null) {
+                db.upsertFilter(filter);
+            }
+            loadFromDatabaseLocked();
+        }
+        syncBlockedPeersFromController();
+        REVISION.incrementAndGet();
+        postFiltersUpdated();
+    }
+
+    public void deleteFilterAsync(@NonNull String filterId, @Nullable Runnable onDone) {
+        ayuFilterQueue.postRunnable(() -> {
+            deleteFilterSync(filterId);
+            if (onDone != null) {
+                AndroidUtilities.runOnUIThread(onDone);
+            }
+        });
+    }
+
+    private void deleteFilterSync(@NonNull String filterId) {
+        synchronized (DB_LOCK) {
+            AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
+            if (db != null) {
+                db.deleteFilter(filterId);
+            }
+            loadFromDatabaseLocked();
+        }
+        syncBlockedPeersFromController();
+        REVISION.incrementAndGet();
+        postFiltersUpdated();
+    }
+
+    public void exportFiltersBackupJsonAsync(@NonNull Utilities.Callback<String> callback) {
+        ayuFilterQueue.postRunnable(() -> {
+            String json = exportFiltersBackupJsonSync();
+            AndroidUtilities.runOnUIThread(() -> callback.run(json));
+        });
+    }
+
     @NonNull
-    public List<AyuRegexFilter> getFiltersForDialog(@Nullable Long dialogId) {
-        ensureLoaded();
-        List<AyuRegexFilter> all = cachedFilters;
-        ArrayList<AyuRegexFilter> filtered = new ArrayList<>();
-        for (int i = 0, n = all.size(); i < n; i++) {
-            AyuRegexFilter f = all.get(i);
-            if (dialogId == null) {
-                if (f.getDialogId() == null) {
-                    filtered.add(f);
+    private String exportFiltersBackupJsonSync() {
+        List<AyuRegexFilter> filters;
+        List<AyuFilterExclusion> exclusions;
+        if (!dbLoaded && Looper.myLooper() != Looper.getMainLooper()) {
+            synchronized (DB_LOCK) {
+                if (!dbLoaded) {
+                    loadFromDatabaseLocked();
                 }
-            } else if (dialogId.equals(f.getDialogId())) {
-                filtered.add(f);
+                filters = cachedFilters;
+                exclusions = new ArrayList<>(cachedExclusions);
             }
+        } else {
+            ensureLoadedInternal();
+            filters = cachedFilters;
+            exclusions = new ArrayList<>(cachedExclusions);
         }
-        return Collections.unmodifiableList(filtered);
-    }
-
-    @NonNull
-    public Set<AyuFilterExclusion> getAllExclusions() {
-        ensureLoaded();
-        return cachedExclusions;
-    }
-
-    public void saveFilter(@NonNull AyuRegexFilter filter) {
-        AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
-        if (db != null) {
-            db.upsertFilter(filter);
-        }
-        reload();
-    }
-
-    public void deleteFilter(@NonNull String filterId) {
-        AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
-        if (db != null) {
-            db.deleteFilter(filterId);
-        }
-        reload();
-    }
-
-    public void toggleExclusion(long dialogId, @NonNull String filterId) {
-        String canonicalId = AyuFilterBackupCodec.canonicalizeUuid(filterId);
-        if (canonicalId == null) {
-            return;
-        }
-        ensureLoaded();
-        AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
-        if (db != null) {
-            AyuFilterExclusion target = new AyuFilterExclusion(dialogId, canonicalId);
-            if (cachedExclusions.contains(target)) {
-                db.removeExclusion(dialogId, canonicalId);
-            } else {
-                db.addExclusion(dialogId, canonicalId);
-            }
-        }
-        reload();
-    }
-
-    @NonNull
-    public String exportFiltersBackupJson() {
-        List<AyuRegexFilter> filters = getAllFilters();
-        List<AyuFilterExclusion> exclusions = new ArrayList<>(getAllExclusions());
         Map<Long, String> peers = new LinkedHashMap<>();
 
         HashSet<Long> dialogIds = new HashSet<>();
@@ -443,46 +578,98 @@ public final class AyuFilterController {
         return AyuFilterBackupCodec.exportJson(backup);
     }
 
+    public void importFiltersBackupJsonAsync(
+            @NonNull String json,
+            @NonNull Utilities.Callback<AyuFilterImportResult> callback
+    ) {
+        ayuFilterQueue.postRunnable(() -> {
+            AyuFilterImportResult result = importFiltersBackupJsonSync(json);
+            AndroidUtilities.runOnUIThread(() -> callback.run(result));
+        });
+    }
+
     @NonNull
-    public AyuFilterImportResult importFiltersBackupJson(@NonNull String json) {
+    private AyuFilterImportResult importFiltersBackupJsonSync(@NonNull String json) {
         AyuFilterImportResult result = AyuFilterBackupCodec.importJson(json);
         if (!result.getAccepted() || result.getBackup() == null) {
             return result;
         }
-        AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
-        if (db != null) {
-            List<AyuRegexFilter> existingFilters = db.getAllFilters();
-            List<AyuFilterExclusion> existingExclusions = new ArrayList<>(db.getAllExclusions());
-            AyuFilterApplyPlan plan = AyuFilterEngine.planBackupMerge(
-                    existingFilters,
-                    existingExclusions,
-                    result.getBackup()
-            );
-            if (!plan.isEmpty()) {
-                db.applyFilterBackupPlan(plan);
+        synchronized (DB_LOCK) {
+            AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
+            if (db != null) {
+                List<AyuRegexFilter> existingFilters = db.getAllFilters();
+                List<AyuFilterExclusion> existingExclusions = new ArrayList<>(db.getAllExclusions());
+                AyuFilterApplyPlan plan = AyuFilterEngine.planBackupMerge(
+                        existingFilters,
+                        existingExclusions,
+                        result.getBackup()
+                );
+                if (!plan.isEmpty()) {
+                    db.applyFilterBackupPlan(plan);
+                }
             }
+            loadFromDatabaseLocked();
         }
-        reload();
+        syncBlockedPeersFromController();
+        REVISION.incrementAndGet();
+        postFiltersUpdated();
         return result;
     }
 
-    private void loadFromDatabaseLocked() {
+    private static void loadFromDatabaseLocked() {
         AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
         if (db != null) {
-            cachedFilters = Collections.unmodifiableList(db.getAllFilters());
-            cachedExclusions = Collections.unmodifiableSet(db.getAllExclusions());
+            List<AyuRegexFilter> filters = db.getAllFilters();
+            Set<AyuFilterExclusion> exclusions = db.getAllExclusions();
+            cachedFilters = Collections.unmodifiableList(filters);
+            cachedExclusions = Collections.unmodifiableSet(exclusions);
+            cachedExclusionsByDialog = buildExclusionsIndex(exclusions);
             dbLoaded = true;
         } else {
             cachedFilters = Collections.emptyList();
             cachedExclusions = Collections.emptySet();
+            cachedExclusionsByDialog = Collections.emptyMap();
         }
     }
 
+    @NonNull
+    private static Map<Long, Set<String>> buildExclusionsIndex(@NonNull Set<AyuFilterExclusion> exclusions) {
+        if (exclusions.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        HashMap<Long, HashSet<String>> mutable = new HashMap<>();
+        for (AyuFilterExclusion ex : exclusions) {
+            if (ex == null || ex.getFilterId() == null) {
+                continue;
+            }
+            HashSet<String> ids = mutable.get(ex.getDialogId());
+            if (ids == null) {
+                ids = new HashSet<>();
+                mutable.put(ex.getDialogId(), ids);
+            }
+            String rawId = ex.getFilterId();
+            ids.add(rawId);
+            String canonical = AyuFilterBackupCodec.canonicalizeUuid(rawId);
+            if (canonical != null) {
+                ids.add(canonical);
+            }
+        }
+        HashMap<Long, Set<String>> frozen = new HashMap<>(mutable.size() * 2);
+        for (Map.Entry<Long, HashSet<String>> entry : mutable.entrySet()) {
+            frozen.put(entry.getKey(), Collections.unmodifiableSet(entry.getValue()));
+        }
+        return Collections.unmodifiableMap(frozen);
+    }
+
     private void postFiltersUpdated() {
+        postFiltersUpdatedGlobal(currentAccount);
+    }
+
+    private static void postFiltersUpdatedGlobal(int account) {
         AndroidUtilities.runOnUIThread(() ->
                 NotificationCenter.getGlobalInstance().postNotificationName(
                         NotificationCenter.ayuFiltersUpdated,
-                        currentAccount
+                        account
                 )
         );
     }
@@ -499,21 +686,19 @@ public final class AyuFilterController {
         return chat != null && ChatObject.isChannelAndNotMegaGroup(chat);
     }
 
-    private static boolean evaluateSingleItem(
+    private static boolean evaluatePeerOnly(
             @NonNull AyuSettingsModel settings,
             @NonNull MessageObject msg,
+            long dialogId,
             boolean isBroadcast,
             long selfUserId,
             @NonNull Set<Long> blockedPeers,
-            @NonNull List<AyuRegexFilter> filters,
-            @NonNull Set<AyuFilterExclusion> exclusions,
             @Nullable MessageObject resolvedReply
     ) {
         TLRPC.Message owner = msg.messageOwner;
         if (owner == null) {
             return false;
         }
-        long dialogId = msg.getDialogId();
         boolean isOutgoing = msg.isOut() || (selfUserId != 0L && dialogId == selfUserId);
         if (isOutgoing) {
             return false;
@@ -526,9 +711,6 @@ public final class AyuFilterController {
         }
         long viaBotId = owner.via_bot_id;
         long repliedToSenderId = extractRepliedToSenderId(msg, resolvedReply);
-        String text = (settings.getFiltersEnabledInChats() || isBroadcast)
-                ? extractMessageText(msg)
-                : "";
 
         AyuFilterEvaluationInput input = new AyuFilterEvaluationInput(
                 dialogId,
@@ -538,9 +720,9 @@ public final class AyuFilterController {
                 forwardedFromId,
                 viaBotId,
                 repliedToSenderId,
-                text
+                ""
         );
-        return AyuFilterEngine.shouldFilterMessage(settings, input, blockedPeers, filters, exclusions);
+        return AyuFilterEngine.shouldFilterByPeer(settings, input, blockedPeers);
     }
 
     private static long extractSenderId(@NonNull TLRPC.Message owner) {
@@ -598,9 +780,9 @@ public final class AyuFilterController {
                 TLRPC.MessageEntity entity = owner.entities.get(i);
                 if (entity instanceof TLRPC.TL_messageEntityUrl) {
                     int start = entity.offset;
-                    int end = start + entity.length;
-                    if (start >= 0 && entity.length > 0 && end <= rawLen) {
-                        sb.append('\n').append(raw, start, end);
+                    int len = entity.length;
+                    if (start >= 0 && len > 0 && start <= rawLen && len <= rawLen - start) {
+                        sb.append('\n').append(raw, start, start + len);
                     }
                 } else if (entity instanceof TLRPC.TL_messageEntityTextUrl) {
                     if (!TextUtils.isEmpty(entity.url)) {

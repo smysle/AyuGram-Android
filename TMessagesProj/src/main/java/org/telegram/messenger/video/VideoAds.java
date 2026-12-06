@@ -43,8 +43,6 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
-
-import one.ayugram.AyuConfig;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
@@ -76,6 +74,8 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 
 import java.util.ArrayList;
 import java.util.Objects;
+
+import one.ayugram.AyuConfig;
 
 public class VideoAds {
 
@@ -202,11 +202,6 @@ public static VideoAds make(
     private void load() {
         if (loading || loaded) return;
 
-        // AyuGram
-        if (AyuConfig.getSettings().getDisableAds()) {
-            return;
-        }
-
         if (UserConfig.getInstance(currentAccount).isPremium() && MessagesController.getInstance(currentAccount).isSponsoredDisabled()) {
             return;
         }
@@ -276,6 +271,8 @@ public static VideoAds make(
     private float currentMenuTranslationY;
 
     private void show() {
+        // AyuGram
+        if (AyuConfig.getSettings().getDisableAds()) return;
         if (ads.isEmpty()) return;
         final TLRPC.TL_sponsoredMessage ad = ads.get(0);
         final long showTime = System.currentTimeMillis() - currentBulletinPassedTime;

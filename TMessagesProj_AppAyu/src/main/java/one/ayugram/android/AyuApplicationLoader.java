@@ -36,7 +36,6 @@ public class AyuApplicationLoader extends ApplicationLoader {
 
     @Override
     public void onCreate() {
-        applyAyuBuildVars();
         super.onCreate();
         if (!WidgetEngineService.isEngineProcess()) {
             AyuInfra.init(this);

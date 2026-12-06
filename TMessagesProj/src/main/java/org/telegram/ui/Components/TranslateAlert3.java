@@ -59,11 +59,10 @@ import org.telegram.ui.GradientClip;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
-
-import one.ayugram.translator.AyuTranslateBridge;
-
 import java.util.ArrayList;
 import java.util.HashSet;
+
+import one.ayugram.translator.AyuTranslateBridge;
 
 public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
 
@@ -249,19 +248,23 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
         scrollView.addView(list);
         o.addView(scrollView);
 
-        for (int i = 0; i < tones.length; ++i) {
-            final int newTone = i;
-            addChecked(o, list, tone == newTone, tonesText[i], () -> {
-                cancelRequest();
-                tone = newTone;
-                TranslateAlert2.setToLanguage(to_lang);
-                requestTranslate();
-            });
-        }
+        // AyuGram
+        ActionBarPopupWindow.GapView gap;
+        if (!AyuTranslateBridge.isCustomProviderActive()) {
+            for (int i = 0; i < tones.length; ++i) {
+                final int newTone = i;
+                addChecked(o, list, tone == newTone, tonesText[i], () -> {
+                    cancelRequest();
+                    tone = newTone;
+                    TranslateAlert2.setToLanguage(to_lang);
+                    requestTranslate();
+                });
+            }
 
-        ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(getContext(), resourcesProvider);
-        gap.setTag(R.id.fit_width_tag, 1);
-        list.addView(gap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
+            gap = new ActionBarPopupWindow.GapView(getContext(), resourcesProvider);
+            gap.setTag(R.id.fit_width_tag, 1);
+            list.addView(gap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
+        }
 
         final ArrayList<TranslateController.Language> suggestedLanguages = TranslateController.getSuggestedLanguages(null);
         final ArrayList<TranslateController.Language> allLanguages = TranslateController.getLanguages();
@@ -430,7 +433,7 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
             final int translateGen = ++ayuTranslateGen;
             final String fromLang = TranslateController.UNKNOWN_LANGUAGE.equals(from_lang) ? null : from_lang;
             final String targetLang = to_lang != null ? to_lang : TranslateController.currentLanguage();
-            AyuTranslateBridge.translateText(currentAccount, fromText.text, fromText.entities, fromLang, targetLang, null, (res, err) -> {
+            AyuTranslateBridge.translateText(fromText.text, fromText.entities, fromLang, targetLang, null, (res, err, fatal) -> {
                 if (translateGen != ayuTranslateGen || isDismissed()) {
                     return;
                 }

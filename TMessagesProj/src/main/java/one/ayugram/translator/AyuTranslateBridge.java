@@ -14,9 +14,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import one.ayugram.AyuConfig;
@@ -34,22 +37,84 @@ import one.ayugram.core.AyuUrlHygiene;
 
 /**
  * Android-side bridge to {@link AyuTranslatorClient} and {@link AyuUrlHygiene}.
- * Executes network translation calls off the UI thread on a bounded 4-thread pool and
+ * Executes network translation calls off the UI thread on bounded pools and
  * delivers results on the Android main thread via {@link AndroidUtilities#runOnUIThread(Runnable)}.
  */
 public final class AyuTranslateBridge {
-    private static final AyuTranslatorClient CLIENT = new AyuTranslatorClient();
+    private static final int TRANSLATE_POOL_THREADS = 4;
+    private static final int TRANSLATE_QUEUE_CAPACITY = 128;
+    private static final int INTERACTIVE_POOL_THREADS = 2;
+    private static final int INTERACTIVE_QUEUE_CAPACITY = 16;
+    private static final long POOL_KEEP_ALIVE_SECONDS = 30L;
+    private static final String QUEUE_BUSY_ERROR = "Translation queue is busy";
 
-    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(4, new ThreadFactory() {
-        private final AtomicInteger threadNum = new AtomicInteger(1);
+    private static final AyuTranslatorClient CLIENT = new AyuTranslatorClient();
+    private static final AyuTranslatorSecrets EMPTY_SECRETS = new AyuTranslatorSecrets();
+
+    private static final RejectedExecutionHandler REJECT_HANDLER = (runnable, executor) -> {
+        if (runnable instanceof RejectableTask) {
+            ((RejectableTask) runnable).notifyRejected();
+        }
+    };
+
+    private static final ExecutorService TRANSLATE_EXECUTOR = createBoundedExecutor(
+            "AyuTranslator-",
+            TRANSLATE_POOL_THREADS,
+            TRANSLATE_QUEUE_CAPACITY
+    );
+
+    private static final ExecutorService INTERACTIVE_EXECUTOR = createBoundedExecutor(
+            "AyuTranslatorInteractive-",
+            INTERACTIVE_POOL_THREADS,
+            INTERACTIVE_QUEUE_CAPACITY
+    );
+
+    private static final class RejectableTask implements Runnable {
+        private final Runnable task;
+        private final Runnable onRejected;
+
+        RejectableTask(@NonNull Runnable task, @NonNull Runnable onRejected) {
+            this.task = task;
+            this.onRejected = onRejected;
+        }
 
         @Override
-        public Thread newThread(@NonNull Runnable r) {
-            Thread t = new Thread(r, "AyuTranslator-" + threadNum.getAndIncrement());
-            t.setDaemon(true);
-            return t;
+        public void run() {
+            task.run();
         }
-    });
+
+        void notifyRejected() {
+            onRejected.run();
+        }
+    }
+
+    @NonNull
+    private static ExecutorService createBoundedExecutor(
+            @NonNull String threadPrefix,
+            int poolSize,
+            int queueCapacity
+    ) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                poolSize,
+                poolSize,
+                POOL_KEEP_ALIVE_SECONDS,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(queueCapacity),
+                new ThreadFactory() {
+                    private final AtomicInteger threadNum = new AtomicInteger(1);
+
+                    @Override
+                    public Thread newThread(@NonNull Runnable r) {
+                        Thread t = new Thread(r, threadPrefix + threadNum.getAndIncrement());
+                        t.setDaemon(true);
+                        return t;
+                    }
+                },
+                REJECT_HANDLER
+        );
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
 
     private AyuTranslateBridge() {
     }
@@ -67,16 +132,14 @@ public final class AyuTranslateBridge {
     }
 
     public static void translateText(
-            int currentAccount,
             @NonNull CharSequence text,
             @Nullable ArrayList<TLRPC.MessageEntity> entities,
             @Nullable String fromLang,
             @NonNull String toLang,
             @Nullable List<String> contextMessages,
-            @NonNull Utilities.Callback2<TLRPC.TL_textWithEntities, String> callback
+            @NonNull Utilities.Callback3<TLRPC.TL_textWithEntities, String, Boolean> callback
     ) {
         final AyuSettingsModel settings = AyuConfig.getSettings();
-        final AyuTranslatorSecrets secrets = snapshotSecrets();
         final String rawText = text.toString();
         final String normalizedFrom = TextUtils.isEmpty(fromLang) ? "auto" : fromLang;
         final List<TLRPC.MessageEntity> entitiesSnapshot = (entities != null && !entities.isEmpty())
@@ -86,9 +149,11 @@ public final class AyuTranslateBridge {
                 ? new ArrayList<>(contextMessages)
                 : Collections.emptyList();
 
-        EXECUTOR.execute(() -> {
+        TRANSLATE_EXECUTOR.execute(new RejectableTask(() -> {
+            AyuTranslatorSecrets secrets = EMPTY_SECRETS;
             try {
                 String provider = settings.getTranslationProvider().trim().toLowerCase(Locale.ROOT);
+                secrets = snapshotSecrets(provider);
                 boolean supportsHtml = "google".equals(provider)
                         || "llm".equals(provider)
                         || ("deepl".equals(provider) && !"deeplx".equalsIgnoreCase(settings.getDeepLMode()));
@@ -117,29 +182,31 @@ public final class AyuTranslateBridge {
                             sourceSpans,
                             entitiesSnapshot
                     );
-                    AndroidUtilities.runOnUIThread(() -> callback.run(tlResult, null));
+                    AndroidUtilities.runOnUIThread(() -> callback.run(tlResult, null, Boolean.FALSE));
                 } else {
                     String err = !TextUtils.isEmpty(result.getErrorMessage())
                             ? result.getErrorMessage()
                             : "Translation failed";
-                    AndroidUtilities.runOnUIThread(() -> callback.run(null, err));
+                    boolean fatal = !result.getOk() && !result.getRetryable();
+                    AndroidUtilities.runOnUIThread(() -> callback.run(null, err, fatal));
                 }
-            } catch (Throwable t) {
+            } catch (Exception e) {
                 String err = AyuTranslatorProtocol.sanitizeError(
-                        t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(),
+                        e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
                         secrets
                 );
                 FileLog.e("AyuTranslateBridge: translateText failed: " + err);
-                AndroidUtilities.runOnUIThread(() -> callback.run(null, err));
+                AndroidUtilities.runOnUIThread(() -> callback.run(null, err, Boolean.FALSE));
             }
-        });
+        }, () -> AndroidUtilities.runOnUIThread(() -> callback.run(null, QUEUE_BUSY_ERROR, Boolean.FALSE))));
     }
 
     public static void fetchLlmModels(@NonNull Utilities.Callback2<List<String>, String> callback) {
         final AyuSettingsModel settings = AyuConfig.getSettings();
-        final AyuTranslatorSecrets secrets = snapshotSecrets();
-        EXECUTOR.execute(() -> {
+        INTERACTIVE_EXECUTOR.execute(new RejectableTask(() -> {
+            AyuTranslatorSecrets secrets = EMPTY_SECRETS;
             try {
+                secrets = snapshotSecrets("llm");
                 AyuModelsResult result = CLIENT.fetchModels(settings, secrets);
                 if (result.getOk()) {
                     List<String> models = result.getModels();
@@ -150,22 +217,24 @@ public final class AyuTranslateBridge {
                             : "Failed to fetch models";
                     AndroidUtilities.runOnUIThread(() -> callback.run(null, err));
                 }
-            } catch (Throwable t) {
+            } catch (Exception e) {
                 String err = AyuTranslatorProtocol.sanitizeError(
-                        t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(),
+                        e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
                         secrets
                 );
                 FileLog.e("AyuTranslateBridge: fetchLlmModels failed: " + err);
                 AndroidUtilities.runOnUIThread(() -> callback.run(null, err));
             }
-        });
+        }, () -> AndroidUtilities.runOnUIThread(() -> callback.run(null, QUEUE_BUSY_ERROR))));
     }
 
     public static void testConnection(@NonNull Utilities.Callback2<String, String> callback) {
         final AyuSettingsModel settings = AyuConfig.getSettings();
-        final AyuTranslatorSecrets secrets = snapshotSecrets();
-        EXECUTOR.execute(() -> {
+        INTERACTIVE_EXECUTOR.execute(new RejectableTask(() -> {
+            AyuTranslatorSecrets secrets = EMPTY_SECRETS;
             try {
+                String provider = settings.getTranslationProvider().trim().toLowerCase(Locale.ROOT);
+                secrets = snapshotSecrets(provider);
                 AyuTranslationResult result = CLIENT.testConnection(settings, secrets);
                 if (result.getOk() && result.getTranslatedText() != null) {
                     String translated = result.getTranslatedText();
@@ -176,15 +245,15 @@ public final class AyuTranslateBridge {
                             : "Connection test failed";
                     AndroidUtilities.runOnUIThread(() -> callback.run(null, err));
                 }
-            } catch (Throwable t) {
+            } catch (Exception e) {
                 String err = AyuTranslatorProtocol.sanitizeError(
-                        t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(),
+                        e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
                         secrets
                 );
                 FileLog.e("AyuTranslateBridge: testConnection failed: " + err);
                 AndroidUtilities.runOnUIThread(() -> callback.run(null, err));
             }
-        });
+        }, () -> AndroidUtilities.runOnUIThread(() -> callback.run(null, QUEUE_BUSY_ERROR))));
     }
 
     @NonNull
@@ -207,7 +276,8 @@ public final class AyuTranslateBridge {
         if (originalEntities != null && !originalEntities.isEmpty()) {
             for (int i = 0, n = originalEntities.size(); i < n; i++) {
                 TLRPC.MessageEntity entity = originalEntities.get(i);
-                if (entity == null || entity.offset < 0 || entity.length <= 0 || entity.offset + entity.length > origLen) {
+                if (entity == null || entity.offset < 0 || entity.length <= 0
+                        || entity.offset > origLen || entity.length > origLen - entity.offset) {
                     continue;
                 }
                 TLRPC.MessageEntity copy = cloneEntity(entity, 0);
@@ -218,13 +288,11 @@ public final class AyuTranslateBridge {
         }
 
         if (translated.entities != null && !translated.entities.isEmpty()) {
+            int maxTranslatedLen = totalLen - shift;
             for (int i = 0, n = translated.entities.size(); i < n; i++) {
                 TLRPC.MessageEntity entity = translated.entities.get(i);
-                if (entity == null || entity.offset < 0 || entity.length <= 0) {
-                    continue;
-                }
-                int newOffset = entity.offset + shift;
-                if (newOffset < 0 || newOffset + entity.length > totalLen) {
+                if (entity == null || entity.offset < 0 || entity.length <= 0
+                        || entity.offset > maxTranslatedLen || entity.length > maxTranslatedLen - entity.offset) {
                     continue;
                 }
                 TLRPC.MessageEntity copy = cloneEntity(entity, shift);
@@ -255,13 +323,16 @@ public final class AyuTranslateBridge {
     }
 
     @NonNull
-    private static AyuTranslatorSecrets snapshotSecrets() {
-        String llmKeys = AyuSecrets.getSecret(AyuSecrets.KEY_LLM_API_KEYS);
-        String deepLKey = AyuSecrets.getSecret(AyuSecrets.KEY_DEEPL_API_KEY);
-        return new AyuTranslatorSecrets(
-                llmKeys != null ? llmKeys : "",
-                deepLKey != null ? deepLKey : ""
-        );
+    private static AyuTranslatorSecrets snapshotSecrets(@NonNull String provider) {
+        if ("llm".equals(provider)) {
+            String llmKeys = AyuSecrets.getSecret(AyuSecrets.KEY_LLM_API_KEYS);
+            return new AyuTranslatorSecrets(llmKeys != null ? llmKeys : "", "");
+        }
+        if ("deepl".equals(provider)) {
+            String deepLKey = AyuSecrets.getSecret(AyuSecrets.KEY_DEEPL_API_KEY);
+            return new AyuTranslatorSecrets("", deepLKey != null ? deepLKey : "");
+        }
+        return EMPTY_SECRETS;
     }
 
     @NonNull
@@ -273,7 +344,7 @@ public final class AyuTranslateBridge {
         int textLen = text.length();
         for (int i = 0, n = entities.size(); i < n; i++) {
             TLRPC.MessageEntity e = entities.get(i);
-            if (e == null || e.offset < 0 || e.length <= 0 || e.offset + e.length > textLen) {
+            if (e == null || e.offset < 0 || e.length <= 0 || e.offset > textLen || e.length > textLen - e.offset) {
                 continue;
             }
             String tag;
@@ -345,7 +416,8 @@ public final class AyuTranslateBridge {
         List<AyuTextSpan> decodedSpans = decoded.getSpans();
         for (int i = 0, n = decodedSpans.size(); i < n; i++) {
             AyuTextSpan span = decodedSpans.get(i);
-            if (span.getStart() < 0 || span.getLength() <= 0 || span.getStart() + span.getLength() > plainLen) {
+            if (span.getStart() < 0 || span.getLength() <= 0
+                    || span.getStart() > plainLen || span.getLength() > plainLen - span.getStart()) {
                 continue;
             }
             TLRPC.MessageEntity entity = null;

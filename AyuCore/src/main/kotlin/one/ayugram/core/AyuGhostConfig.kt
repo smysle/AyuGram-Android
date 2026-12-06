@@ -1,15 +1,13 @@
 package one.ayugram.core
 
+import java.util.Collections
+
 enum class SendWithoutSoundOption(val wireValue: Int) {
     NEVER(0),
     IN_GHOST_MODE(1),
     ALWAYS(2);
 
     companion object {
-        @JvmStatic
-        fun fromWireValue(value: Int): SendWithoutSoundOption? =
-            entries.firstOrNull { it.wireValue == value }
-
         @JvmStatic
         fun fromLegacyBoolean(enabled: Boolean): Int =
             if (enabled) ALWAYS.wireValue else NEVER.wireValue
@@ -94,13 +92,51 @@ data class AyuGhostAccountSettings(
 
     fun isDefault(): Boolean = validated() == DEFAULT
 
+    fun withSendReadMessages(enabled: Boolean): AyuGhostAccountSettings =
+        copy(sendReadMessages = enabled)
+
+    fun withSendReadStories(enabled: Boolean): AyuGhostAccountSettings =
+        copy(sendReadStories = enabled)
+
+    fun withSendOnlinePackets(enabled: Boolean): AyuGhostAccountSettings =
+        copy(sendOnlinePackets = enabled)
+
+    fun withSendUploadProgress(enabled: Boolean): AyuGhostAccountSettings =
+        copy(sendUploadProgress = enabled)
+
+    fun withSendOfflinePacketAfterOnline(enabled: Boolean): AyuGhostAccountSettings =
+        copy(sendOfflinePacketAfterOnline = enabled)
+
+    fun withMarkReadAfterAction(enabled: Boolean): AyuGhostAccountSettings =
+        copy(markReadAfterAction = enabled)
+
+    fun withUseScheduledMessages(enabled: Boolean): AyuGhostAccountSettings =
+        copy(useScheduledMessages = enabled)
+
+    fun withSendWithoutSound(option: Int): AyuGhostAccountSettings =
+        copy(sendWithoutSound = option)
+
+    fun withSuggestGhostModeBeforeViewingStory(enabled: Boolean): AyuGhostAccountSettings =
+        copy(suggestGhostModeBeforeViewingStory = enabled)
+
+    fun withSendReadMessagesLocked(locked: Boolean): AyuGhostAccountSettings =
+        copy(sendReadMessagesLocked = locked)
+
+    fun withSendReadStoriesLocked(locked: Boolean): AyuGhostAccountSettings =
+        copy(sendReadStoriesLocked = locked)
+
+    fun withSendOnlinePacketsLocked(locked: Boolean): AyuGhostAccountSettings =
+        copy(sendOnlinePacketsLocked = locked)
+
+    fun withSendUploadProgressLocked(locked: Boolean): AyuGhostAccountSettings =
+        copy(sendUploadProgressLocked = locked)
+
+    fun withSendOfflinePacketAfterOnlineLocked(locked: Boolean): AyuGhostAccountSettings =
+        copy(sendOfflinePacketAfterOnlineLocked = locked)
+
     companion object {
         @JvmField
         val DEFAULT = AyuGhostAccountSettings()
-
-        @JvmStatic
-        fun isGhostModeActive(settings: AyuGhostAccountSettings): Boolean =
-            settings.isGhostModeActive()
     }
 }
 
@@ -135,7 +171,7 @@ data class AyuGhostConfig(
         } else {
             updatedAccounts[key] = validatedSettings
         }
-        return copy(accounts = updatedAccounts)
+        return copy(accounts = Collections.unmodifiableMap(updatedAccounts))
     }
 
     fun withAccountGhostModeEnabled(accountUserId: String, enabled: Boolean): AyuGhostConfig =
@@ -146,12 +182,5 @@ data class AyuGhostConfig(
 
     companion object {
         const val GLOBAL_ACCOUNT_KEY = "0"
-
-        @JvmStatic
-        fun isGhostModeActive(
-            useGlobalGhostMode: Boolean,
-            accountUserId: String,
-            accounts: Map<String, AyuGhostAccountSettings>
-        ): Boolean = AyuGhostConfig(useGlobalGhostMode, accounts).isGhostModeActive(accountUserId)
     }
 }

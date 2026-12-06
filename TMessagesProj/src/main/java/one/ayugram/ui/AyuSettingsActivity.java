@@ -43,7 +43,7 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuTranslationSettingsChanged);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuStreamerModeChanged);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.ayuAppearanceSettingsChanged);
-        AyuFilterController.getInstance(currentAccount).ensureLoaded();
+        AyuFilterController.getInstance(currentAccount).ensureLoadedAsync();
         return super.onFragmentCreate();
     }
 
@@ -99,6 +99,9 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
         fragmentView = super.createView(context);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
+        if (parentLayout != null && parentLayout.isRightLayout()) {
+            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_close);
+        }
         return fragmentView;
     }
 
@@ -202,6 +205,8 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
                 getString(R.string.AyuBackupSettings),
                 getString(R.string.AyuBackupSummary)
         ));
+        items.add(UItem.asShadow(null));
+
         items.add(UItem.asCheck(ID_SHOW_GHOST_IN_MENU, getString(R.string.AyuShowGhostToggleInMenu))
                 .setChecked(settings.getShowGhostToggleInDrawer()));
         items.add(UItem.asShadow(getString(R.string.AyuSettingsFooter)));
@@ -259,9 +264,6 @@ public class AyuSettingsActivity extends UniversalFragment implements Notificati
                 final boolean next = !AyuConfig.getSettings().getShowGhostToggleInDrawer();
                 AyuConfig.setShowGhostToggleInDrawer(next);
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.ayuGhostModeChanged, currentAccount);
-                if (listView != null && listView.adapter != null) {
-                    listView.adapter.update(true);
-                }
                 break;
             }
         }

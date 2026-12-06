@@ -14,6 +14,7 @@ import org.telegram.messenger.FileLog;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,12 +32,24 @@ import one.ayugram.core.AyuRegexFilter;
 public final class AyuHistoryDatabase extends SQLiteOpenHelper {
     public static final String DATABASE_NAME = "ayu_data.db";
     public static final int DATABASE_VERSION = 2;
+    public static final int MAX_QUERY_LIMIT = 200;
 
     public static final String TABLE_DELETED_MESSAGE = "DeletedMessage";
     public static final String TABLE_EDITED_MESSAGE = "EditedMessage";
     public static final String TABLE_DELETED_DIALOG = "DeletedDialog";
     public static final String TABLE_REGEX_FILTER = "RegexFilter";
     public static final String TABLE_REGEX_FILTER_EXCLUSION = "RegexFilterGlobalExclusion";
+
+    // Explicit lightweight read projection omitting the 5 unread heavy BLOB columns
+    // (replySerialized, documentSerialized, thumbsSerialized, documentAttributesSerialized, messageSerialized)
+    // while retaining textEntities used by the UI. Column positions MUST match fromCursor().
+    private static final String LIGHTWEIGHT_MESSAGE_COLUMNS =
+            "fakeId, userId, dialogId, groupedId, peerId, fromId, topicId, " +
+            "messageId, date, flags, editDate, views, " +
+            "fwdFlags, fwdFromId, fwdName, fwdDate, fwdPostAuthor, " +
+            "replyFlags, replyMessageId, replyPeerId, replyTopId, replyForumTopic, " +
+            "entityCreateDate, text, textEntities, mediaPath, hqThumbPath, " +
+            "documentType, mimeType";
 
     private static final String MESSAGE_TABLE_COLUMNS =
             "fakeId INTEGER PRIMARY KEY AUTOINCREMENT, " +
@@ -107,8 +120,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
         super.onConfigure(db);
         try {
             db.enableWriteAheadLogging();
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: enableWriteAheadLogging failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: enableWriteAheadLogging failed", e);
         }
         execPragma(db, "PRAGMA busy_timeout=5000");
         execPragma(db, "PRAGMA synchronous=NORMAL");
@@ -183,20 +196,6 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
         );
     }
 
-    public long insertDeletedMessage(@NonNull AyuMessageRecord record) {
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            long existingId = findExistingDeletedFakeId(db, record.userId, record.dialogId, record.messageId);
-            if (existingId > 0L) {
-                return existingId;
-            }
-            return db.insert(TABLE_DELETED_MESSAGE, null, toContentValues(record));
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: insertDeletedMessage failed", t);
-            return -1L;
-        }
-    }
-
     public void insertDeletedMessages(@NonNull List<AyuMessageRecord> records) {
         if (records.isEmpty()) {
             return;
@@ -215,15 +214,10 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                 }
             }
             db.setTransactionSuccessful();
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: insertDeletedMessages failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: insertDeletedMessages failed", e);
         } finally {
-            if (db != null) {
-                try {
-                    db.endTransaction();
-                } catch (Throwable ignored) {
-                }
-            }
+            endTransactionSafely(db);
         }
     }
 
@@ -231,23 +225,9 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
         try {
             SQLiteDatabase db = getWritableDatabase();
             return db.insert(TABLE_EDITED_MESSAGE, null, toContentValues(record));
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: insertEditedMessage failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: insertEditedMessage failed", e);
             return -1L;
-        }
-    }
-
-    public int deleteDeletedMessage(long userId, long dialogId, int messageId) {
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            return db.delete(
-                    TABLE_DELETED_MESSAGE,
-                    "userId = ? AND dialogId = ? AND messageId = ?",
-                    new String[]{String.valueOf(userId), String.valueOf(dialogId), String.valueOf(messageId)}
-            );
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: deleteDeletedMessage failed", t);
-            return 0;
         }
     }
 
@@ -271,15 +251,10 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                 db.delete(TABLE_EDITED_MESSAGE, "userId = ? AND dialogId = ? AND messageId = ?", args);
             }
             db.setTransactionSuccessful();
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: deleteMessagesForLocalRemoval failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: deleteMessagesForLocalRemoval failed", e);
         } finally {
-            if (db != null) {
-                try {
-                    db.endTransaction();
-                } catch (Throwable ignored) {
-                }
-            }
+            endTransactionSafely(db);
         }
     }
 
@@ -298,9 +273,9 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
         ArrayList<AyuMessageRecord> result = new ArrayList<>();
         try {
             SQLiteDatabase db = getReadableDatabase();
-            String sql = "SELECT * FROM " + TABLE_EDITED_MESSAGE +
+            String sql = "SELECT " + LIGHTWEIGHT_MESSAGE_COLUMNS + " FROM " + TABLE_EDITED_MESSAGE +
                     " WHERE userId = ? AND dialogId = ? AND messageId = ?" +
-                    " ORDER BY fakeId ASC";
+                    " ORDER BY fakeId DESC LIMIT " + MAX_QUERY_LIMIT;
             String[] args = new String[]{
                     String.valueOf(userId),
                     String.valueOf(dialogId),
@@ -311,8 +286,9 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                     result.add(fromCursor(cursor));
                 }
             }
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: getEditedMessages failed", t);
+            Collections.reverse(result);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: getEditedMessages failed", e);
         }
         return result;
     }
@@ -329,10 +305,11 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
         ArrayList<AyuMessageRecord> result = new ArrayList<>();
         try {
             SQLiteDatabase db = getReadableDatabase();
-            StringBuilder sql = new StringBuilder(256);
+            StringBuilder sql = new StringBuilder(384);
             ArrayList<String> args = new ArrayList<>(6);
 
-            sql.append("SELECT * FROM ").append(TABLE_DELETED_MESSAGE)
+            sql.append("SELECT ").append(LIGHTWEIGHT_MESSAGE_COLUMNS)
+                    .append(" FROM ").append(TABLE_DELETED_MESSAGE)
                     .append(" WHERE userId = ? AND dialogId = ?");
             args.add(String.valueOf(userId));
             args.add(String.valueOf(dialogId));
@@ -350,7 +327,7 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                 }
             }
 
-            int safeLimit = limit > 0 ? limit : 100;
+            int safeLimit = limit > 0 ? Math.min(limit, MAX_QUERY_LIMIT) : 100;
             int safeOffset = Math.max(0, offset);
             sql.append(" ORDER BY fakeId DESC LIMIT ? OFFSET ?");
             args.add(String.valueOf(safeLimit));
@@ -361,8 +338,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                     result.add(fromCursor(cursor));
                 }
             }
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: getDeletedMessages failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: getDeletedMessages failed", e);
         }
         return result;
     }
@@ -384,22 +361,29 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
             );
             long sizeBytes = computeDatabaseSizeBytes();
             return new AyuHistoryStats(deletedCount, editedCount, sizeBytes);
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: getStats failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: getStats failed", e);
             return AyuHistoryStats.EMPTY;
         }
     }
 
-    public int clearDeletedMessages(long userId, long dialogId) {
+    public int clearDeletedMessages(long userId, long dialogId, long topicId) {
         try {
             SQLiteDatabase db = getWritableDatabase();
+            if (topicId != 0L) {
+                return db.delete(
+                        TABLE_DELETED_MESSAGE,
+                        "userId = ? AND dialogId = ? AND topicId = ?",
+                        new String[]{String.valueOf(userId), String.valueOf(dialogId), String.valueOf(topicId)}
+                );
+            }
             return db.delete(
                     TABLE_DELETED_MESSAGE,
                     "userId = ? AND dialogId = ?",
                     new String[]{String.valueOf(userId), String.valueOf(dialogId)}
             );
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: clearDeletedMessages failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: clearDeletedMessages failed", e);
             return 0;
         }
     }
@@ -414,20 +398,15 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
             db.delete(TABLE_EDITED_MESSAGE, "userId = ?", args);
             db.delete(TABLE_DELETED_DIALOG, "userId = ?", args);
             db.setTransactionSuccessful();
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: clearAllHistory failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: clearAllHistory failed", e);
         } finally {
-            if (db != null) {
-                try {
-                    db.endTransaction();
-                } catch (Throwable ignored) {
-                }
-            }
+            endTransactionSafely(db);
         }
     }
 
     // -------------------------------------------------------------------------
-    // M2 Regex Filter & Global Exclusion CRUD (v2 tables)
+    // Regex Filter & Global Exclusion CRUD (v2 tables)
     // -------------------------------------------------------------------------
 
     @NonNull
@@ -449,8 +428,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                     }
                 }
             }
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: getAllFilters failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: getAllFilters failed", e);
         }
         return result;
     }
@@ -470,8 +449,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                     }
                 }
             }
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: getAllExclusions failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: getAllExclusions failed", e);
         }
         return result;
     }
@@ -490,8 +469,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                     toFilterContentValues(filter, canonicalId),
                     SQLiteDatabase.CONFLICT_REPLACE
             );
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: upsertFilter failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: upsertFilter failed", e);
         }
     }
 
@@ -506,15 +485,10 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
             db.delete(TABLE_REGEX_FILTER_EXCLUSION, "filterId = ?", args);
             db.delete(TABLE_REGEX_FILTER, "id = ?", args);
             db.setTransactionSuccessful();
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: deleteFilter failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: deleteFilter failed", e);
         } finally {
-            if (db != null) {
-                try {
-                    db.endTransaction();
-                } catch (Throwable ignored) {
-                }
-            }
+            endTransactionSafely(db);
         }
     }
 
@@ -529,8 +503,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
             cv.put("dialogId", dialogId);
             cv.put("filterId", canonicalId);
             db.insertWithOnConflict(TABLE_REGEX_FILTER_EXCLUSION, null, cv, SQLiteDatabase.CONFLICT_IGNORE);
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: addExclusion failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: addExclusion failed", e);
         }
     }
 
@@ -544,8 +518,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                     "dialogId = ? AND filterId = ?",
                     new String[]{String.valueOf(dialogId), targetId}
             );
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: removeExclusion failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: removeExclusion failed", e);
         }
     }
 
@@ -612,15 +586,10 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
             }
 
             db.setTransactionSuccessful();
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: applyFilterBackupPlan failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: applyFilterBackupPlan failed", e);
         } finally {
-            if (db != null) {
-                try {
-                    db.endTransaction();
-                } catch (Throwable ignored) {
-                }
-            }
+            endTransactionSafely(db);
         }
     }
 
@@ -671,8 +640,8 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
                     ids.add(cursor.getInt(0));
                 }
             }
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: queryDistinctMessageIds failed for " + table, t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: queryDistinctMessageIds failed for " + table, e);
         }
         return ids;
     }
@@ -712,8 +681,17 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
             if (cursor != null) {
                 cursor.moveToFirst();
             }
-        } catch (Throwable t) {
-            FileLog.e("AyuHistoryDatabase: pragma failed: " + pragmaSql, t);
+        } catch (Exception e) {
+            FileLog.e("AyuHistoryDatabase: pragma failed: " + pragmaSql, e);
+        }
+    }
+
+    private static void endTransactionSafely(@Nullable SQLiteDatabase db) {
+        if (db != null && db.inTransaction()) {
+            try {
+                db.endTransaction();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -772,40 +750,35 @@ public final class AyuHistoryDatabase extends SQLiteOpenHelper {
     @NonNull
     private static AyuMessageRecord fromCursor(@NonNull Cursor c) {
         AyuMessageRecord r = new AyuMessageRecord();
-        r.fakeId = c.getLong(c.getColumnIndexOrThrow("fakeId"));
-        r.userId = c.getLong(c.getColumnIndexOrThrow("userId"));
-        r.dialogId = c.getLong(c.getColumnIndexOrThrow("dialogId"));
-        r.groupedId = c.getLong(c.getColumnIndexOrThrow("groupedId"));
-        r.peerId = c.getLong(c.getColumnIndexOrThrow("peerId"));
-        r.fromId = c.getLong(c.getColumnIndexOrThrow("fromId"));
-        r.topicId = c.getLong(c.getColumnIndexOrThrow("topicId"));
-        r.messageId = c.getInt(c.getColumnIndexOrThrow("messageId"));
-        r.date = c.getInt(c.getColumnIndexOrThrow("date"));
-        r.flags = c.getInt(c.getColumnIndexOrThrow("flags"));
-        r.editDate = c.getInt(c.getColumnIndexOrThrow("editDate"));
-        r.views = c.getInt(c.getColumnIndexOrThrow("views"));
-        r.fwdFlags = c.getInt(c.getColumnIndexOrThrow("fwdFlags"));
-        r.fwdFromId = c.getLong(c.getColumnIndexOrThrow("fwdFromId"));
-        r.fwdName = c.getString(c.getColumnIndexOrThrow("fwdName"));
-        r.fwdDate = c.getInt(c.getColumnIndexOrThrow("fwdDate"));
-        r.fwdPostAuthor = c.getString(c.getColumnIndexOrThrow("fwdPostAuthor"));
-        r.replyFlags = c.getInt(c.getColumnIndexOrThrow("replyFlags"));
-        r.replyMessageId = c.getInt(c.getColumnIndexOrThrow("replyMessageId"));
-        r.replyPeerId = c.getLong(c.getColumnIndexOrThrow("replyPeerId"));
-        r.replyTopId = c.getInt(c.getColumnIndexOrThrow("replyTopId"));
-        r.replyForumTopic = c.getInt(c.getColumnIndexOrThrow("replyForumTopic")) != 0;
-        r.replySerialized = c.getBlob(c.getColumnIndexOrThrow("replySerialized"));
-        r.entityCreateDate = c.getInt(c.getColumnIndexOrThrow("entityCreateDate"));
-        r.text = c.getString(c.getColumnIndexOrThrow("text"));
-        r.textEntities = c.getBlob(c.getColumnIndexOrThrow("textEntities"));
-        r.mediaPath = c.getString(c.getColumnIndexOrThrow("mediaPath"));
-        r.hqThumbPath = c.getString(c.getColumnIndexOrThrow("hqThumbPath"));
-        r.documentType = c.getInt(c.getColumnIndexOrThrow("documentType"));
-        r.documentSerialized = c.getBlob(c.getColumnIndexOrThrow("documentSerialized"));
-        r.thumbsSerialized = c.getBlob(c.getColumnIndexOrThrow("thumbsSerialized"));
-        r.documentAttributesSerialized = c.getBlob(c.getColumnIndexOrThrow("documentAttributesSerialized"));
-        r.mimeType = c.getString(c.getColumnIndexOrThrow("mimeType"));
-        r.messageSerialized = c.getBlob(c.getColumnIndexOrThrow("messageSerialized"));
+        r.fakeId = c.getLong(0);
+        r.userId = c.getLong(1);
+        r.dialogId = c.getLong(2);
+        r.groupedId = c.getLong(3);
+        r.peerId = c.getLong(4);
+        r.fromId = c.getLong(5);
+        r.topicId = c.getLong(6);
+        r.messageId = c.getInt(7);
+        r.date = c.getInt(8);
+        r.flags = c.getInt(9);
+        r.editDate = c.getInt(10);
+        r.views = c.getInt(11);
+        r.fwdFlags = c.getInt(12);
+        r.fwdFromId = c.getLong(13);
+        r.fwdName = c.getString(14);
+        r.fwdDate = c.getInt(15);
+        r.fwdPostAuthor = c.getString(16);
+        r.replyFlags = c.getInt(17);
+        r.replyMessageId = c.getInt(18);
+        r.replyPeerId = c.getLong(19);
+        r.replyTopId = c.getInt(20);
+        r.replyForumTopic = c.getInt(21) != 0;
+        r.entityCreateDate = c.getInt(22);
+        r.text = c.getString(23);
+        r.textEntities = c.getBlob(24);
+        r.mediaPath = c.getString(25);
+        r.hqThumbPath = c.getString(26);
+        r.documentType = c.getInt(27);
+        r.mimeType = c.getString(28);
         return r;
     }
 }

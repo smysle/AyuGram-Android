@@ -1,5 +1,7 @@
 package one.ayugram.core
 
+import java.util.Collections
+
 data class AyuMessageShotSettings(
     val showBackground: Boolean = true,
     val showDate: Boolean = false,
@@ -157,11 +159,17 @@ data class AyuSettingsModel(
     val linkPreviewRules: List<LinkPreviewRule> = AyuUrlHygiene.DEFAULT_LINK_PREVIEW_RULES,
     val messageShotSettings: AyuMessageShotSettings = AyuMessageShotSettings.DEFAULT
 ) {
+    val shadowBanIdSet: Set<Long> = if (shadowBanIds.isEmpty()) {
+        Collections.emptySet()
+    } else {
+        Collections.unmodifiableSet(LinkedHashSet(shadowBanIds))
+    }
+
     fun ghostConfig(): AyuGhostConfig =
         AyuGhostConfig(useGlobalGhostMode = useGlobalGhostMode, accounts = ghostModeSettings)
 
     fun withGhostModeSettings(settings: Map<String, AyuGhostAccountSettings>): AyuSettingsModel =
-        copy(ghostModeSettings = settings)
+        copy(ghostModeSettings = Collections.unmodifiableMap(LinkedHashMap(settings)))
 
     fun withUseGlobalGhostMode(useGlobal: Boolean): AyuSettingsModel =
         copy(useGlobalGhostMode = useGlobal)
@@ -200,7 +208,7 @@ data class AyuSettingsModel(
         copy(hideRepliesToBlocked = enabled)
 
     fun withShadowBanIds(ids: List<Long>): AyuSettingsModel =
-        copy(shadowBanIds = ids.distinct())
+        copy(shadowBanIds = Collections.unmodifiableList(ids.distinct()))
 
     fun withTranslationProvider(provider: String): AyuSettingsModel =
         copy(translationProvider = provider)
@@ -245,7 +253,7 @@ data class AyuSettingsModel(
         copy(disableOpenLinkWarning = enabled)
 
     fun withLinkPreviewRules(rules: List<LinkPreviewRule>): AyuSettingsModel =
-        copy(linkPreviewRules = rules.toList())
+        copy(linkPreviewRules = Collections.unmodifiableList(rules.toList()))
 
     fun withStreamerMode(enabled: Boolean): AyuSettingsModel =
         copy(streamerMode = enabled)
@@ -299,8 +307,8 @@ data class AyuSettingsModel(
             if (m.isEmpty() || r.isEmpty()) null else rule.copy(match = m, replacement = r)
         }
         return copy(
-            ghostModeSettings = cleanedGhost,
-            shadowBanIds = shadowBanIds.distinct(),
+            ghostModeSettings = Collections.unmodifiableMap(cleanedGhost),
+            shadowBanIds = Collections.unmodifiableList(shadowBanIds.distinct()),
             messageBubbleRadius = if (messageBubbleRadius in 0..16) messageBubbleRadius else DEFAULT.messageBubbleRadius,
             wideMultiplier = if (wideMultiplier.isFinite() && wideMultiplier in 0.5..4.0) wideMultiplier else DEFAULT.wideMultiplier,
             showReactionsPanelInContextMenu = validateEnum(showReactionsPanelInContextMenu, 0..2, DEFAULT.showReactionsPanelInContextMenu),
@@ -323,7 +331,7 @@ data class AyuSettingsModel(
             llmApiUrl = llmApiUrl.trim(),
             llmModel = llmModel.trim(),
             llmTemperature = if (llmTemperature.isFinite() && llmTemperature in 0.0..2.0) llmTemperature else DEFAULT.llmTemperature,
-            linkPreviewRules = cleanedLinkRules,
+            linkPreviewRules = Collections.unmodifiableList(cleanedLinkRules),
             messageShotSettings = messageShotSettings.validated()
         )
     }
@@ -335,19 +343,23 @@ data class AyuSettingsModel(
         val DEFAULT = AyuSettingsModel()
 
         @JvmField
-        val VALID_TRANSLATION_PROVIDERS: Set<String> = setOf(
-            "telegram", "google", "yandex", "native", "deepl", "llm"
+        val VALID_TRANSLATION_PROVIDERS: Set<String> = Collections.unmodifiableSet(
+            linkedSetOf("telegram", "google", "yandex", "native", "deepl", "llm")
         )
 
         @JvmField
-        val VALID_DEEPL_MODES: Set<String> = setOf("free", "pro", "deeplx")
+        val VALID_DEEPL_MODES: Set<String> = Collections.unmodifiableSet(
+            linkedSetOf("free", "pro", "deeplx")
+        )
 
         @JvmField
-        val VALID_DEEPL_FORMALITY: Set<String> = setOf("default", "more", "less")
+        val VALID_DEEPL_FORMALITY: Set<String> = Collections.unmodifiableSet(
+            linkedSetOf("default", "more", "less")
+        )
 
         @JvmField
-        val VALID_LLM_API_FORMATS: Set<String> = setOf(
-            "openai_chat", "openai_responses", "anthropic", "custom"
+        val VALID_LLM_API_FORMATS: Set<String> = Collections.unmodifiableSet(
+            linkedSetOf("openai_chat", "openai_responses", "anthropic", "custom")
         )
 
         private fun validateEnum(value: Int, range: IntRange, defaultValue: Int): Int =

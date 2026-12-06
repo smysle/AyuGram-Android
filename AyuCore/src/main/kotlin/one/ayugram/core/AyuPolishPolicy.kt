@@ -3,10 +3,9 @@ package one.ayugram.core
 import java.util.Collections
 import java.util.Locale
 import java.util.regex.Pattern
-import kotlin.math.abs
 
 /**
- * Pure-JVM M3 polish & safety policies matching AyuGram Desktop semantics 1:1.
+ * Pure-JVM polish & safety policies matching AyuGram Desktop semantics 1:1.
  */
 object AyuPolishPolicy {
     const val PEER_ID_HIDDEN = 0
@@ -69,13 +68,12 @@ object AyuPolishPolicy {
         if (mode == PEER_ID_HIDDEN || bareId <= 0L) {
             return ""
         }
-        val absId = abs(bareId)
         return when (mode) {
-            PEER_ID_TELEGRAM_API -> absId.toString()
+            PEER_ID_TELEGRAM_API -> bareId.toString()
             PEER_ID_BOT_API -> when {
-                isUser -> absId.toString()
-                isChannel -> (BOT_API_CHANNEL_OFFSET - absId).toString()
-                else -> (-absId).toString()
+                isUser -> bareId.toString()
+                isChannel -> (BOT_API_CHANNEL_OFFSET - bareId).toString()
+                else -> (-bareId).toString()
             }
             else -> ""
         }

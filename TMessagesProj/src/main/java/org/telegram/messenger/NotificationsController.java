@@ -66,10 +66,6 @@ import androidx.core.graphics.drawable.IconCompat;
 
 import com.google.common.collect.Lists;
 
-// AyuGram
-import one.ayugram.AyuConfig;
-import one.ayugram.filters.AyuFilterController;
-
 import org.telegram.messenger.support.LongSparseIntArray;
 import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.messenger.utils.tlutils.TlUtils;
@@ -104,6 +100,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Consumer;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.filters.AyuFilterController;
 
 public class NotificationsController extends BaseController implements NotificationCenter.NotificationCenterDelegate {
 
@@ -1155,7 +1154,7 @@ public class NotificationsController extends BaseController implements Notificat
                     continue;
                 }
                 // AyuGram
-                if (messageObject != null && !messageObject.isOauthPush
+                if (!messageObject.isOauthPush
                         && AyuFilterController.getInstance(currentAccount).isMessageFiltered(messageObject)) {
                     continue;
                 }
@@ -3708,6 +3707,10 @@ public class NotificationsController extends BaseController implements Notificat
 
     @SuppressLint("RestrictedApi")
     private String createNotificationShortcut(NotificationCompat.Builder builder, long did, String name, TLRPC.User user, TLRPC.Chat chat, Person person, boolean supportsBubble) {
+        // AyuGram
+        if (isNotificationContentHidden()) {
+            return null;
+        }
         if (unsupportedNotificationShortcut() || ChatObject.isChannel(chat) && !chat.megagroup) {
             return null;
         }
@@ -4676,7 +4679,7 @@ public class NotificationsController extends BaseController implements Notificat
                     }
                 }
                 // AyuGram
-                if (isNotificationContentHidden()) {
+                if (passcode) {
                     photoPath = null;
                 } else {
                     if (pushDialogs.size() == 1 && Build.VERSION.SDK_INT < 28) {
@@ -4843,7 +4846,7 @@ public class NotificationsController extends BaseController implements Notificat
 
             boolean hasCallback = false;
             // AyuGram
-            if (!isNotificationContentHidden() && lastMessageObject.getDialogId() == 777000) {
+            if (!passcode && lastMessageObject.getDialogId() == 777000) {
                 if (lastMessageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
                     final TLRPC.TL_replyInlineMarkup replyInlineMarkup = (TLRPC.TL_replyInlineMarkup) lastMessageObject.messageOwner.reply_markup;
                     ArrayList<TL_keyboard.KeyboardInlineButtonRow> rows = replyInlineMarkup.rows;
@@ -5793,7 +5796,7 @@ public class NotificationsController extends BaseController implements Notificat
             }
 
             // AyuGram
-            if (!isNotificationContentHidden()) {
+            if (!waitingForPasscode) {
                 if (rows != null) {
                     for (int r = 0, rc = rows.size(); r < rc; r++) {
                         TL_keyboard.KeyboardInlineButtonRow row = rows.get(r);
@@ -5864,7 +5867,8 @@ public class NotificationsController extends BaseController implements Notificat
         for (int a = 0, size = holders.size(); a < size; a++) {
             NotificationHolder holder = holders.get(a);
             ids.clear();
-            if (Build.VERSION.SDK_INT >= 29 && !DialogObject.isEncryptedDialog(holder.dialogId)) {
+            // AyuGram
+            if (!waitingForPasscode && Build.VERSION.SDK_INT >= 29 && !DialogObject.isEncryptedDialog(holder.dialogId)) {
                 String shortcutId = createNotificationShortcut(holder.notification, holder.dialogId, holder.name, holder.user, holder.chat, personCache.get(holder.dialogId), !holder.story);
                 if (shortcutId != null) {
                     ids.add(shortcutId);
@@ -5898,6 +5902,10 @@ public class NotificationsController extends BaseController implements Notificat
             StoryNotification notification = storyPushMessages.get(i);
             storiesCount += notification.dateByIds.size();
             hidden |= notification.hidden;
+            // AyuGram
+            if (hidden) {
+                continue;
+            }
             TLRPC.User user1 = getMessagesController().getUser(notification.dialogId);
             if (user1 == null) {
                 user1 = getMessagesStorage().getUserSync(notification.dialogId);

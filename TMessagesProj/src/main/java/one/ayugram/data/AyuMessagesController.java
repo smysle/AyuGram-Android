@@ -21,13 +21,17 @@ import org.telegram.tgnet.TLRPC;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import one.ayugram.AyuConfig;
 import one.ayugram.core.AyuHistoryPolicy;
+import one.ayugram.core.AyuSettingsModel;
 
 /**
  * Per-account coordinator for Anti-Recall (deleted message preservation) and message edit history.
@@ -35,14 +39,19 @@ import one.ayugram.core.AyuHistoryPolicy;
  * to the isolated {@link AyuHistoryDatabase} ({@code ayu_data.db}) on {@code ayuHistoryQueue}.
  */
 public final class AyuMessagesController {
-    private static final AyuMessagesController[] INSTANCES =
-            new AyuMessagesController[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final int MAX_CACHED_DIALOGS = 128;
+
+    private static final AtomicReferenceArray<AyuMessagesController> INSTANCES =
+            new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
     private static final DispatchQueue ayuHistoryQueue = new DispatchQueue("ayuHistoryQueue");
 
     private final int currentAccount;
+    private final Object cacheStateLock = new Object();
+    private volatile long cachedUserId = 0L;
     private final ConcurrentHashMap<Long, Set<Integer>> deletedCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Set<Integer>> editedCache = new ConcurrentHashMap<>();
     private final Set<Long> preloadedDialogs = ConcurrentHashMap.newKeySet();
+    private final LinkedHashMap<Long, Boolean> dialogLru = new LinkedHashMap<>(MAX_CACHED_DIALOGS + 16, 0.75f, true);
 
     private AyuMessagesController(int currentAccount) {
         this.currentAccount = currentAccount;
@@ -50,24 +59,71 @@ public final class AyuMessagesController {
 
     @NonNull
     public static AyuMessagesController getInstance(int currentAccount) {
-        int account = currentAccount;
+        int account = (currentAccount >= 0 && currentAccount < UserConfig.MAX_ACCOUNT_COUNT)
+                ? currentAccount
+                : UserConfig.selectedAccount;
         if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
             account = 0;
         }
-        AyuMessagesController localInstance = INSTANCES[account];
+        AyuMessagesController localInstance = INSTANCES.get(account);
         if (localInstance == null) {
             synchronized (AyuMessagesController.class) {
-                localInstance = INSTANCES[account];
+                localInstance = INSTANCES.get(account);
                 if (localInstance == null) {
                     localInstance = new AyuMessagesController(account);
-                    INSTANCES[account] = localInstance;
+                    INSTANCES.set(account, localInstance);
                 }
             }
         }
         return localInstance;
     }
 
+    private void ensureCacheForUser(long userId) {
+        if (cachedUserId == userId) {
+            return;
+        }
+        synchronized (cacheStateLock) {
+            if (cachedUserId != userId) {
+                if (cachedUserId != 0L) {
+                    deletedCache.clear();
+                    editedCache.clear();
+                    preloadedDialogs.clear();
+                    dialogLru.clear();
+                }
+                cachedUserId = userId;
+            }
+        }
+    }
+
+    private void touchDialogLru(long dialogId) {
+        if (dialogId == 0L) {
+            return;
+        }
+        synchronized (cacheStateLock) {
+            dialogLru.put(dialogId, Boolean.TRUE);
+            while (dialogLru.size() > MAX_CACHED_DIALOGS) {
+                Iterator<Long> it = dialogLru.keySet().iterator();
+                if (!it.hasNext()) {
+                    break;
+                }
+                Long evicted = it.next();
+                it.remove();
+                if (evicted != null) {
+                    deletedCache.remove(evicted);
+                    editedCache.remove(evicted);
+                    preloadedDialogs.remove(evicted);
+                }
+            }
+        }
+    }
+
+    private void putCachedId(@NonNull ConcurrentHashMap<Long, Set<Integer>> cache, long dialogId, int messageId) {
+        touchDialogLru(dialogId);
+        cache.computeIfAbsent(dialogId, k -> ConcurrentHashMap.newKeySet()).add(messageId);
+    }
+
     public boolean isMessageDeleted(long dialogId, int messageId) {
+        ensureCacheForUser(getClientUserId());
         Set<Integer> ids = deletedCache.get(dialogId);
         return ids != null && ids.contains(messageId);
     }
@@ -80,6 +136,7 @@ public final class AyuMessagesController {
     }
 
     public boolean hasEditHistory(long dialogId, int messageId) {
+        ensureCacheForUser(getClientUserId());
         Set<Integer> ids = editedCache.get(dialogId);
         return ids != null && ids.contains(messageId);
     }
@@ -112,6 +169,7 @@ public final class AyuMessagesController {
             return;
         }
         long userId = getClientUserId();
+        ensureCacheForUser(userId);
         int nowSeconds = getCurrentTimeSeconds();
         ArrayList<AyuMessageRecord> records = new ArrayList<>(preservedMessages.size());
         LinkedHashSet<Long> touchedDialogs = new LinkedHashSet<>();
@@ -123,9 +181,7 @@ public final class AyuMessagesController {
             }
             long effectiveDialogId = dialogId != 0L ? dialogId : MessageObject.getDialogId(msg);
             int msgId = getEffectiveMessageId(msg);
-            deletedCache
-                    .computeIfAbsent(effectiveDialogId, k -> ConcurrentHashMap.newKeySet())
-                    .add(msgId);
+            putCachedId(deletedCache, effectiveDialogId, msgId);
             touchedDialogs.add(effectiveDialogId);
             records.add(buildRecord(userId, effectiveDialogId, msg, nowSeconds, false));
         }
@@ -139,11 +195,11 @@ public final class AyuMessagesController {
             if (db != null) {
                 db.insertDeletedMessages(records);
             }
-            for (int i = 0, size = records.size(); i < size; i++) {
-                AyuMessageRecord record = records.get(i);
-                deletedCache
-                        .computeIfAbsent(record.dialogId, k -> ConcurrentHashMap.newKeySet())
-                        .add(record.messageId);
+            if (userId != 0L && userId == cachedUserId) {
+                for (int i = 0, size = records.size(); i < size; i++) {
+                    AyuMessageRecord record = records.get(i);
+                    putCachedId(deletedCache, record.dialogId, record.messageId);
+                }
             }
         });
 
@@ -156,37 +212,45 @@ public final class AyuMessagesController {
         if (messageIds.isEmpty()) {
             return;
         }
-        ArrayList<Integer> idsCopy = new ArrayList<>(messageIds);
-        boolean cacheChanged = false;
-
-        Set<Integer> deletedSet = deletedCache.get(dialogId);
-        if (deletedSet != null) {
-            for (int i = 0, size = idsCopy.size(); i < size; i++) {
-                if (deletedSet.remove(idsCopy.get(i))) {
-                    cacheChanged = true;
-                }
-            }
-        }
-        Set<Integer> editedSet = editedCache.get(dialogId);
-        if (editedSet != null) {
-            for (int i = 0, size = idsCopy.size(); i < size; i++) {
-                if (editedSet.remove(idsCopy.get(i))) {
-                    cacheChanged = true;
-                }
-            }
-        }
-
         long userId = getClientUserId();
+        ensureCacheForUser(userId);
+        ArrayList<Integer> idsCopy = new ArrayList<>(messageIds);
+        boolean cacheChanged = removeIdsFromCache(dialogId, idsCopy);
+
         ayuHistoryQueue.postRunnable(() -> {
             AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
             if (db != null) {
                 db.deleteMessagesForLocalRemoval(userId, dialogId, idsCopy);
+            }
+            if (userId == cachedUserId) {
+                removeIdsFromCache(dialogId, idsCopy);
             }
         });
 
         if (cacheChanged) {
             postHistoryUpdatedOnUi(dialogId);
         }
+    }
+
+    private boolean removeIdsFromCache(long dialogId, @NonNull List<Integer> messageIds) {
+        boolean cacheChanged = false;
+        Set<Integer> deletedSet = deletedCache.get(dialogId);
+        if (deletedSet != null) {
+            for (int i = 0, size = messageIds.size(); i < size; i++) {
+                if (deletedSet.remove(messageIds.get(i))) {
+                    cacheChanged = true;
+                }
+            }
+        }
+        Set<Integer> editedSet = editedCache.get(dialogId);
+        if (editedSet != null) {
+            for (int i = 0, size = messageIds.size(); i < size; i++) {
+                if (editedSet.remove(messageIds.get(i))) {
+                    cacheChanged = true;
+                }
+            }
+        }
+        return cacheChanged;
     }
 
     public void onMessageEdited(
@@ -198,44 +262,18 @@ public final class AyuMessagesController {
             return;
         }
         long userId = getClientUserId();
+        ensureCacheForUser(userId);
         long effectiveDialogId = dialogId != 0L ? dialogId : MessageObject.getDialogId(oldMessage);
         if (effectiveDialogId == 0L) {
             effectiveDialogId = MessageObject.getDialogId(newMessage);
         }
 
-        boolean isOutgoingSelf = isOutgoingSelfMessage(oldMessage, userId);
-        boolean isEditHide = newMessage.edit_hide;
-        boolean isEphemeral = MessageObject.isEphemeral(oldMessage) || MessageObject.isEphemeral(newMessage);
-        boolean sameEntities = areEntitiesEqual(oldMessage.entities, newMessage.entities);
-        if (isWebPagePreviewOnlyRefresh(oldMessage, newMessage, sameEntities)) {
-            return;
-        }
-        boolean sameMedia = isSameMedia(oldMessage, newMessage);
-        boolean isBot = isBotDialog(effectiveDialogId);
-        boolean messageHasTtl = hasTtl(oldMessage) || hasTtl(newMessage);
-        boolean messageForbidsSaving = forbidsSaving(effectiveDialogId, oldMessage)
-                || forbidsSaving(effectiveDialogId, newMessage);
-
-        if (!AyuHistoryPolicy.shouldSaveEditedMessage(
-                AyuConfig.getSettings(),
-                isOutgoingSelf,
-                isEditHide,
-                isEphemeral,
-                oldMessage.message,
-                newMessage.message,
-                sameEntities,
-                sameMedia,
-                isBot,
-                messageHasTtl,
-                messageForbidsSaving
-        )) {
+        if (!isEligibleEditedMessage(effectiveDialogId, userId, oldMessage, newMessage, false)) {
             return;
         }
 
         int msgId = getEffectiveMessageId(oldMessage);
-        editedCache
-                .computeIfAbsent(effectiveDialogId, k -> ConcurrentHashMap.newKeySet())
-                .add(msgId);
+        putCachedId(editedCache, effectiveDialogId, msgId);
 
         int nowSeconds = getCurrentTimeSeconds();
         AyuMessageRecord record = buildRecord(userId, effectiveDialogId, oldMessage, nowSeconds, true);
@@ -246,9 +284,9 @@ public final class AyuMessagesController {
             if (db != null) {
                 db.insertEditedMessage(record);
             }
-            editedCache
-                    .computeIfAbsent(finalDialogId, k -> ConcurrentHashMap.newKeySet())
-                    .add(msgId);
+            if (userId != 0L && userId == cachedUserId) {
+                putCachedId(editedCache, finalDialogId, msgId);
+            }
         });
 
         postHistoryUpdatedOnUi(effectiveDialogId);
@@ -258,13 +296,7 @@ public final class AyuMessagesController {
             @NonNull TLRPC.Message oldMessage,
             @NonNull TLRPC.Message newMessage
     ) {
-        if (newMessage.edit_date <= 0) {
-            return false;
-        }
-        if (!AyuConfig.getSettings().getSaveMessagesHistory()) {
-            return false;
-        }
-        if (!hasSubstantialMedia(oldMessage)) {
+        if (newMessage.edit_date <= 0 || !hasSubstantialMedia(oldMessage)) {
             return false;
         }
         long userId = getClientUserId();
@@ -272,34 +304,82 @@ public final class AyuMessagesController {
         if (effectiveDialogId == 0L) {
             effectiveDialogId = MessageObject.getDialogId(newMessage);
         }
-        if (isOutgoingSelfMessage(oldMessage, userId)
-                || newMessage.edit_hide
-                || MessageObject.isEphemeral(oldMessage)
-                || MessageObject.isEphemeral(newMessage)
-                || hasTtl(oldMessage)
-                || hasTtl(newMessage)
-                || forbidsSaving(effectiveDialogId, oldMessage)
-                || forbidsSaving(effectiveDialogId, newMessage)) {
+        return isEligibleEditedMessage(effectiveDialogId, userId, oldMessage, newMessage, true);
+    }
+
+    private boolean isEligibleEditedMessage(
+            long effectiveDialogId,
+            long userId,
+            @NonNull TLRPC.Message oldMessage,
+            @NonNull TLRPC.Message newMessage,
+            boolean requireMediaChanged
+    ) {
+        AyuSettingsModel settings = AyuConfig.getSettings();
+        if (!settings.getSaveMessagesHistory()) {
             return false;
         }
-        if (isBotDialog(effectiveDialogId) && !AyuConfig.getSettings().getSaveForBots()) {
+        boolean isOutgoingSelf = isOutgoingSelfMessage(oldMessage, userId);
+        boolean isEditHide = newMessage.edit_hide;
+        boolean isEphemeral = MessageObject.isEphemeral(oldMessage) || MessageObject.isEphemeral(newMessage);
+        boolean messageHasTtl = hasTtl(oldMessage) || hasTtl(newMessage);
+        boolean messageForbidsSaving = forbidsSaving(effectiveDialogId, oldMessage)
+                || forbidsSaving(effectiveDialogId, newMessage);
+        boolean isBot = isBotDialog(effectiveDialogId);
+
+        if (isOutgoingSelf || isEditHide || isEphemeral || messageHasTtl || messageForbidsSaving) {
             return false;
         }
-        if (isSameMedia(oldMessage, newMessage)) {
+        if (isBot && !settings.getSaveForBots()) {
+            return false;
+        }
+        boolean sameMedia = isSameMedia(oldMessage, newMessage);
+        if (requireMediaChanged && sameMedia) {
             return false;
         }
         boolean sameEntities = areEntitiesEqual(oldMessage.entities, newMessage.entities);
-        return !isWebPagePreviewOnlyRefresh(oldMessage, newMessage, sameEntities);
+        if (isWebPagePreviewOnlyRefresh(oldMessage, newMessage, sameEntities)) {
+            return false;
+        }
+        if (requireMediaChanged) {
+            return true;
+        }
+        return AyuHistoryPolicy.shouldSaveEditedMessage(
+                settings,
+                isOutgoingSelf,
+                isEditHide,
+                isEphemeral,
+                oldMessage.message,
+                newMessage.message,
+                sameEntities,
+                sameMedia,
+                isBot,
+                messageHasTtl,
+                messageForbidsSaving
+        );
     }
 
     public void preloadDialogCache(long dialogId) {
-        if (dialogId == 0L || !preloadedDialogs.add(dialogId)) {
+        if (dialogId == 0L) {
+            return;
+        }
+        long userIdSnapshot = getClientUserId();
+        ensureCacheForUser(userIdSnapshot);
+        boolean shouldLoad;
+        synchronized (cacheStateLock) {
+            touchDialogLru(dialogId);
+            shouldLoad = preloadedDialogs.add(dialogId);
+        }
+        if (!shouldLoad) {
             return;
         }
         ayuHistoryQueue.postRunnable(() -> {
             long userId = getClientUserId();
             if (userId == 0L) {
                 preloadedDialogs.remove(dialogId);
+                return;
+            }
+            ensureCacheForUser(userId);
+            if (!preloadedDialogs.contains(dialogId)) {
                 return;
             }
             AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
@@ -309,14 +389,19 @@ public final class AyuMessagesController {
             }
             Set<Integer> deletedIds = db.getDeletedMessageIds(userId, dialogId);
             Set<Integer> editedIds = db.getEditedMessageIds(userId, dialogId);
+            if (userId != cachedUserId || !preloadedDialogs.contains(dialogId)) {
+                return;
+            }
             boolean hasAny = false;
             if (!deletedIds.isEmpty()) {
+                touchDialogLru(dialogId);
                 deletedCache
                         .computeIfAbsent(dialogId, k -> ConcurrentHashMap.newKeySet())
                         .addAll(deletedIds);
                 hasAny = true;
             }
             if (!editedIds.isEmpty()) {
+                touchDialogLru(dialogId);
                 editedCache
                         .computeIfAbsent(dialogId, k -> ConcurrentHashMap.newKeySet())
                         .addAll(editedIds);
@@ -370,17 +455,37 @@ public final class AyuMessagesController {
         });
     }
 
-    public void clearDeletedMessages(long dialogId, @Nullable Runnable onDone) {
-        deletedCache.remove(dialogId);
-        preloadedDialogs.remove(dialogId);
+    public void clearDeletedMessages(long dialogId, long topicId, @Nullable Runnable onDone) {
         long userId = getClientUserId();
+        ensureCacheForUser(userId);
+        if (topicId == 0L) {
+            deletedCache.remove(dialogId);
+            preloadedDialogs.remove(dialogId);
+        }
         ayuHistoryQueue.postRunnable(() -> {
             AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
             if (db != null) {
-                db.clearDeletedMessages(userId, dialogId);
+                db.clearDeletedMessages(userId, dialogId, topicId);
             }
-            deletedCache.remove(dialogId);
-            preloadedDialogs.remove(dialogId);
+            if (topicId == 0L) {
+                deletedCache.remove(dialogId);
+                preloadedDialogs.remove(dialogId);
+            } else if (userId == cachedUserId) {
+                if (db != null && preloadedDialogs.contains(dialogId)) {
+                    Set<Integer> remaining = db.getDeletedMessageIds(userId, dialogId);
+                    if (remaining.isEmpty()) {
+                        deletedCache.remove(dialogId);
+                    } else {
+                        Set<Integer> fresh = ConcurrentHashMap.newKeySet();
+                        fresh.addAll(remaining);
+                        touchDialogLru(dialogId);
+                        deletedCache.put(dialogId, fresh);
+                    }
+                } else {
+                    deletedCache.remove(dialogId);
+                    preloadedDialogs.remove(dialogId);
+                }
+            }
             AndroidUtilities.runOnUIThread(() -> {
                 NotificationCenter.getInstance(currentAccount)
                         .postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, dialogId);
@@ -392,18 +497,14 @@ public final class AyuMessagesController {
     }
 
     public void clearAllHistory(@Nullable Runnable onDone) {
-        deletedCache.clear();
-        editedCache.clear();
-        preloadedDialogs.clear();
+        clearCachesLocked();
         long userId = getClientUserId();
         ayuHistoryQueue.postRunnable(() -> {
             AyuHistoryDatabase db = AyuHistoryDatabase.getInstance();
             if (db != null) {
                 db.clearAllHistory(userId);
             }
-            deletedCache.clear();
-            editedCache.clear();
-            preloadedDialogs.clear();
+            clearCachesLocked();
             AndroidUtilities.runOnUIThread(() -> {
                 NotificationCenter.getInstance(currentAccount)
                         .postNotificationName(NotificationCenter.ayuMessageHistoryUpdated, 0L);
@@ -412,6 +513,15 @@ public final class AyuMessagesController {
                 }
             });
         });
+    }
+
+    private void clearCachesLocked() {
+        synchronized (cacheStateLock) {
+            deletedCache.clear();
+            editedCache.clear();
+            preloadedDialogs.clear();
+            dialogLru.clear();
+        }
     }
 
     private void postHistoryUpdatedOnUi(long dialogId) {
@@ -429,7 +539,7 @@ public final class AyuMessagesController {
             if (serverTime > 0) {
                 return serverTime;
             }
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
         }
         return (int) (System.currentTimeMillis() / 1000L);
     }
@@ -466,8 +576,8 @@ public final class AyuMessagesController {
                 }
             }
             return MessageObject.getTopicId(currentAccount, message, forumFlags);
-        } catch (Throwable t) {
-            FileLog.e("AyuMessagesController: resolveTopicId failed", t);
+        } catch (Exception e) {
+            FileLog.e("AyuMessagesController: resolveTopicId failed", e);
             return 0L;
         }
     }
@@ -492,7 +602,7 @@ public final class AyuMessagesController {
         record.messageId = getEffectiveMessageId(msg);
         record.date = msg.date;
         record.flags = msg.flags;
-        record.editDate = isEdit ? (msg.edit_date != 0 ? msg.edit_date : nowSeconds) : msg.edit_date;
+        record.editDate = isEdit ? (msg.edit_date != 0 ? msg.edit_date : (msg.date != 0 ? msg.date : nowSeconds)) : msg.edit_date;
         record.views = msg.views;
 
         if (msg.fwd_from != null) {

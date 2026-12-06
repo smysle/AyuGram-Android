@@ -121,8 +121,8 @@ jobs:
           TOUCHPOINT_MD=""
           TOUCHPOINT_COUNT=0
           if git rev-parse --verify origin/upstream-master >/dev/null 2>&1; then
-            MODIFIED_FILES=$(git diff --name-only --diff-filter=M origin/upstream-master..HEAD -- TMessagesProj/ | sort)
-            ALL_DIFF_COUNT=$(git diff --name-only origin/upstream-master..HEAD -- TMessagesProj/ | wc -l | tr -d '[:space:]')
+            MODIFIED_FILES=$(git diff --name-only --diff-filter=M origin/upstream-master...HEAD -- TMessagesProj/ | sort)
+            ALL_DIFF_COUNT=$(git diff --name-only origin/upstream-master...HEAD -- TMessagesProj/ | wc -l | tr -d '[:space:]')
             if [ -n "$MODIFIED_FILES" ]; then
               TOUCHPOINT_COUNT=$(printf '%s\n' "$MODIFIED_FILES" | wc -l | tr -d '[:space:]')
               TOUCHPOINT_MD=$(printf '%s\n' "$MODIFIED_FILES" | sed 's/^/- `/' | sed 's/$/`/')
@@ -169,7 +169,7 @@ jobs:
           - [ ] Verify pure-JVM core tests: \`./gradlew :AyuCore:test\`
           - [ ] Verify Strict FOSS manifest gate (debug & release): \`./gradlew :TMessagesProj_AppAyu:verifyAyuFossManifest -PayuFoss=true\` and \`-PayuFossVariant=release\`
           - [ ] Verify Android APK build: \`./gradlew :TMessagesProj_AppAyu:assembleAfatDebug -PayuAbis=arm64-v8a\`
-          - [ ] Smoke-test M1 (Ghost/Anti-Recall/Edit History), M2 (Filters/Translator/URL Hygiene/SAF Backups), and M3 (Streamer Mode/App Icon/QoL/Strict FOSS)
+          - [ ] Smoke-test Ghost Mode / Anti-Recall / Edit History, Regex Filters / Translator / URL Hygiene / SAF Backups, and Streamer Mode / App Icons / Chat QoL / Strict FOSS
 
           ### Modified Upstream \`:TMessagesProj\` Touchpoints (${TOUCHPOINT_COUNT} modified / ${ALL_DIFF_COUNT} total diff vs \`origin/upstream-master\`)
 

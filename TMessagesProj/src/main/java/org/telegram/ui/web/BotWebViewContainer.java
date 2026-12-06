@@ -162,9 +162,6 @@ import org.telegram.ui.bots.ChatAttachAlertBotWebViewLayout;
 import org.telegram.ui.bots.SetupEmojiStatusSheet;
 import org.telegram.ui.bots.WebViewRequestProps;
 
-import one.ayugram.AyuConfig;
-import one.ayugram.core.AyuPolishPolicy;
-
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -181,6 +178,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
 
 public abstract class BotWebViewContainer extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
     private final static String DURGER_KING_USERNAME = "DurgerKingBot";

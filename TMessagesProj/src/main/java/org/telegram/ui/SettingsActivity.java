@@ -88,10 +88,6 @@ import org.telegram.ui.Wallet.WalletActivity;
 import org.telegram.utils.settings.SharedSettings;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
-
-import one.ayugram.AyuConfig;
-import one.ayugram.core.AyuPolishPolicy;
-import one.ayugram.ui.AyuSettingsActivity;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
@@ -154,6 +150,10 @@ import java.util.Set;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import java.util.HashSet;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
+import one.ayugram.ui.AyuSettingsActivity;
 
 public class SettingsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, ImageUpdater.ImageUpdaterDelegate, MainTabsActivity.TabFragmentDelegate, FactorAnimator.Target {
 

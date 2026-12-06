@@ -168,8 +168,25 @@ android {
             }
         }
 
+        // AyuGram: mirror ayuAbis resolution (-PayuAbis -> AYU_ABIS/ayuAbis env -> local.properties)
+        // with no implicit default so upstream app builds remain unaffected when unset.
+        def ayuAbisRaw = ""
         if (project.hasProperty("ayuAbis")) {
-            def requestedAbis = project.property("ayuAbis").toString()
+            ayuAbisRaw = project.property("ayuAbis")?.toString()?.trim() ?: ""
+        }
+        if (ayuAbisRaw.isEmpty()) {
+            ayuAbisRaw = (System.getenv("AYU_ABIS")?.trim() ?: System.getenv("ayuAbis")?.trim()) ?: ""
+        }
+        if (ayuAbisRaw.isEmpty()) {
+            def localPropsFile = rootProject.file('local.properties')
+            if (localPropsFile.exists()) {
+                def props = new Properties()
+                localPropsFile.withInputStream { props.load(it) }
+                ayuAbisRaw = props.getProperty("ayuAbis")?.trim() ?: ""
+            }
+        }
+        if (!ayuAbisRaw.isEmpty()) {
+            def requestedAbis = ayuAbisRaw
                 .split(",")
                 .collect { it.trim() }
                 .findAll { !it.isEmpty() }

@@ -154,10 +154,6 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LanguageDetector;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
-// AyuGram
-import one.ayugram.AyuConfig;
-import one.ayugram.core.AyuPolishPolicy;
-import one.ayugram.filters.AyuFilterController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
@@ -362,6 +358,10 @@ import java.util.zip.ZipOutputStream;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.core.reference.ReferenceList;
+
+import one.ayugram.AyuConfig;
+import one.ayugram.core.AyuPolishPolicy;
+import one.ayugram.filters.AyuFilterController;
 
 public class ProfileActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, DialogsActivity.DialogsActivityDelegate, SharedMediaLayout.SharedMediaPreloaderDelegate, ImageUpdater.ImageUpdaterDelegate, SharedMediaLayout.Delegate, MainTabsActivity.TabFragmentDelegate {
     private RecyclerListView listView;
@@ -2261,6 +2261,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         // AyuGram
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.ayuStreamerModeChanged);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.ayuAppearanceSettingsChanged);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.ayuFiltersUpdated);
         updateRowsIds();
         if (listAdapter != null) {
             listAdapter.notifyDataSetChanged();
@@ -2413,6 +2414,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         // AyuGram
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuStreamerModeChanged);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuAppearanceSettingsChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.ayuFiltersUpdated);
         if (avatarsViewPager != null) {
             avatarsViewPager.onDestroy();
         }
@@ -9373,6 +9375,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (listAdapter != null) {
                 listAdapter.notifyDataSetChanged();
             }
+        } else if (id == NotificationCenter.ayuFiltersUpdated) {
+            // AyuGram
+            if (ayuShadowBanItem != null) {
+                long signedPeerId = userId != 0 ? userId : (chatId != 0 ? -chatId : 0L);
+                if (signedPeerId != 0L) {
+                    boolean shadowBanned = AyuFilterController.getInstance(currentAccount).isShadowBanned(signedPeerId);
+                    ayuShadowBanItem.setText(LocaleController.getString(shadowBanned ? R.string.AyuRemoveShadowBan : R.string.AyuShadowBan));
+                }
+            }
         } else if (id == NotificationCenter.updateInterfaces) {
             int mask = (Integer) args[0];
             boolean infoChanged = (mask & MessagesController.UPDATE_MASK_AVATAR) != 0 || (mask & MessagesController.UPDATE_MASK_NAME) != 0 || (mask & MessagesController.UPDATE_MASK_STATUS) != 0 || (mask & MessagesController.UPDATE_MASK_EMOJI_STATUS) != 0;
@@ -11205,7 +11216,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
                 // AyuGram
-                if (AyuConfig.getSettings().getShowPeerId() != AyuPolishPolicy.PEER_ID_HIDDEN && userId != 0) {
+                if (AyuConfig.getSettings().getShowPeerId() != AyuPolishPolicy.PEER_ID_HIDDEN) {
                     peerIdRow = rowCount++;
                 }
                 if (actionsView == null && userId != getUserConfig().getClientUserId()) {
@@ -12650,6 +12661,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     if (topicId == 0) {
                         otherItem.addSubItem(add_shortcut, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut));
                     }
+                    // AyuGram
+                    if (!currentChat.creator) {
+                        boolean isShadowBanned = AyuFilterController.getInstance(currentAccount).isShadowBanned(-chatId);
+                        ayuShadowBanItem = otherItem.addSubItem(ayu_shadow_ban, R.drawable.msg_block, LocaleController.getString(isShadowBanned ? R.string.AyuRemoveShadowBan : R.string.AyuShadowBan));
+                    }
                     if (currentChat.creator) {
                         otherItem.addColoredGap();
                         otherItem.addSubItem(leave_group, R.drawable.msg_leave, getString(R.string.LeaveChannel));
@@ -12661,11 +12677,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             otherItem.addSubItem(leave_group, R.drawable.msg_leave, LocaleController.getString(R.string.LeaveChannel));
                             leaveAction = true;
                         }
-                    }
-                    // AyuGram
-                    if (ChatObject.isChannelAndNotMegaGroup(chat)) {
-                        boolean isShadowBanned = AyuFilterController.getInstance(currentAccount).isShadowBanned(-chatId);
-                        ayuShadowBanItem = otherItem.addSubItem(ayu_shadow_ban, R.drawable.msg_block, LocaleController.getString(isShadowBanned ? R.string.AyuRemoveShadowBan : R.string.AyuShadowBan));
                     }
                 }
             } else {
@@ -16672,7 +16683,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         } else if (position == phoneRow) {
             // AyuGram
             if (AyuConfig.getSettings().getStreamerMode()) {
-                return true;
+                return false;
             }
             textToCopy = user.phone;
             copiedText = getString(R.string.PhoneCopied);
