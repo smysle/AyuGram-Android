@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Strip proprietary Google / Firebase / Maps / Play Billing permissions -->
+    <uses-permission
+        android:name="com.google.android.c2dm.permission.RECEIVE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="com.google.android.providers.gsf.permission.READ_GSERVICES"
+        tools:node="remove" />
+    <uses-permission
+        android:name="com.android.vending.BILLING"
+        tools:node="remove" />
+    <uses-permission
+        android:name="${applicationId}.permission.MAPS_RECEIVE"
+        tools:node="remove" />
+    <permission
+        android:name="${applicationId}.permission.MAPS_RECEIVE"
+        tools:node="remove" />
+
+    <queries>
+        <package
+            android:name="com.google.android.gms.policy_cast_dynamite"
+            tools:node="remove" />
+        <intent tools:node="remove">
+            <action android:name="com.android.vending.billing.InAppBillingService.BIND" />
+        </intent>
+        <intent tools:node="remove">
+            <action android:name="com.google.android.apps.play.billingtestcompanion.BillingOverrideService.BIND" />
+        </intent>
+    </queries>
+
+    <application>
+        <!-- Strip optional proprietary Google Maps library -->
+        <uses-library
+            android:name="com.google.android.maps"
+            tools:node="remove" />
+
+        <!-- Strip auto-initializing Firebase & MLKit ContentProviders -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:node="remove" />
+
+        <!-- Strip FCM / GCM push, Firebase, MLKit, Analytics, DataTransport, GMS & Play Billing services -->
+        <service
+            android:name="org.telegram.messenger.GcmPushListenerService"
+            tools:node="remove" />
+        <service
+            android:name="org.telegram.messenger.WearAuthListenerService"
+            tools:node="remove" />
+        <service
+            android:name="com.google.firebase.messaging.FirebaseMessagingService"
+            tools:node="remove" />
+        <service
+            android:name="com.google.firebase.components.ComponentDiscoveryService"
+            tools:node="remove" />
+        <service
+            android:name="com.google.mlkit.common.internal.MlKitComponentDiscoveryService"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.gms.measurement.AppMeasurementService"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:node="remove" />
+        <service
+            android:name="androidx.credentials.playservices.CredentialProviderMetadataHolder"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.gms.cast.framework.ReconnectionService"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.gms.auth.api.signin.RevocationBoundService"
+            tools:node="remove" />
+
+        <!-- Strip Firebase, GMS Measurement, DataTransport, Cast, SMS Retriever & Play Referrer receivers -->
+        <receiver
+            android:name="com.google.firebase.iid.FirebaseInstanceIdReceiver"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.gms.measurement.AppMeasurementReceiver"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.gms.cast.framework.media.MediaIntentReceiver"
+            tools:node="remove" />
+        <receiver
+            android:name="org.telegram.messenger.SmsReceiver"
+            tools:node="remove" />
+        <receiver
+            android:name="org.telegram.messenger.RefererReceiver"
+            tools:node="remove" />
+
+        <!-- Strip GMS, Play Billing, Play Core & Play Services Credentials helper activities -->
+        <activity
+            android:name="com.google.android.gms.common.api.GoogleApiActivity"
+            tools:node="remove" />
+        <activity
+            android:name="com.google.android.gms.auth.api.signin.internal.SignInHubActivity"
+            tools:node="remove" />
+        <activity
+            android:name="com.android.billingclient.api.ProxyBillingActivity"
+            tools:node="remove" />
+        <activity
+            android:name="com.android.billingclient.api.ProxyBillingActivityV2"
+            tools:node="remove" />
+        <activity
+            android:name="com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
+            tools:node="remove" />
+        <activity
+            android:name="androidx.credentials.playservices.controllers.identityauth.HiddenActivity"
+            tools:node="remove" />
+        <activity
+            android:name="androidx.credentials.playservices.controllers.identitycredentials.IdentityCredentialApiHiddenActivity"
+            tools:node="remove" />
+
+        <!-- Strip MLKit vision meta-data nested inside LaunchActivity (keeping LaunchActivity intact) -->
+        <activity android:name="org.telegram.ui.LaunchActivity">
+            <meta-data
+                android:name="com.google.mlkit.vision.DEPENDENCIES"
+                tools:node="remove" />
+        </activity>
+
+        <!-- Strip GMS, Firebase Analytics, Cast, Wallet, Vision & Play Billing application meta-data -->
+        <meta-data
+            android:name="com.google.android.gms.version"
+            tools:node="remove" />
+        <meta-data
+            android:name="firebase_analytics_collection_deactivated"
+            tools:node="remove" />
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            tools:node="remove" />
+        <meta-data
+            android:name="com.google.android.gms.wallet.api.enabled"
+            tools:node="remove" />
+        <meta-data
+            android:name="com.google.android.gms.vision.DEPENDENCIES"
+            tools:node="remove" />
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            tools:node="remove" />
+        <meta-data
+            android:name="com.google.android.play.billingclient.version"
+            tools:node="remove" />
+    </application>
+</manifest>

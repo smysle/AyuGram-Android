@@ -61,6 +61,45 @@ jobs:
           name: ayu-core-test-report
           path: AyuCore/build/reports/tests/test/
 
+  verify-foss-manifest:
+    name: Verify Strict FOSS Manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Initialize Gradle-referenced submodules (media3 & jlatexmath)
+        run: |
+          git submodule sync -- TMessagesProj_Modules/media TMessagesProj_Modules/jlatexmath
+          git submodule update --init --depth 1 TMessagesProj_Modules/media TMessagesProj_Modules/jlatexmath
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK 36 platform is installed
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            if [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then
+              "$SDKMANAGER" "platforms;android-36"
+            fi
+          fi
+
+      - name: Verify Strict FOSS merged manifest (debug & release)
+        run: |
+          ./gradlew :TMessagesProj_AppAyu:verifyAyuFossManifest -PayuFoss=true --stacktrace
+          ./gradlew :TMessagesProj_AppAyu:verifyAyuFossManifest -PayuFoss=true -PayuFossVariant=release --stacktrace
+
   detect-apk-changes:
     name: Detect App / Native Changes
     if: github.event_name == 'pull_request'
@@ -88,10 +127,11 @@ jobs:
 
   build-apk-arm64:
     name: Build Android APK (${{ inputs.abis || 'arm64-v8a' }})
-    needs: [ayu-core-test, detect-apk-changes]
+    needs: [ayu-core-test, verify-foss-manifest, detect-apk-changes]
     if: >-
       always() &&
       needs.ayu-core-test.result == 'success' &&
+      needs.verify-foss-manifest.result == 'success' &&
       (
         (github.event_name == 'workflow_dispatch' && inputs.build_apk != false) ||
         (github.event_name == 'pull_request' && needs.detect-apk-changes.outputs.should_build_apk == 'true')
@@ -152,8 +192,12 @@ jobs:
           CCACHE_DIR: ${{ runner.home }}/.ccache
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          ABIS: ${{ inputs.abis || 'arm64-v8a' }}
         run: |
-          ABIS="${{ inputs.abis || 'arm64-v8a' }}"
+          if ! [[ "$ABIS" =~ ^[a-z0-9_,-]+$ ]]; then
+            echo "ERROR: Invalid abis input: '$ABIS'" >&2
+            exit 1
+          fi
           ./gradlew :TMessagesProj_AppAyu:assembleAfatDebug \
             -PayuAbis="$ABIS" \
             --stacktrace

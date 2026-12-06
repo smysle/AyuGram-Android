@@ -14,6 +14,10 @@ on:
         description: "Comma-separated ABI splits (universal APK is always generated)"
         type: string
         default: "arm64-v8a,armeabi-v7a"
+      build_foss:
+        description: "Also build and verify signed Strict FOSS Release APKs (-PayuFoss=true)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -83,20 +87,53 @@ jobs:
           AYU_KEYSTORE_PASSWORD: ${{ secrets.AYU_KEYSTORE_PASSWORD }}
           AYU_KEY_ALIAS: ${{ secrets.AYU_KEY_ALIAS }}
           AYU_KEY_PASSWORD: ${{ secrets.AYU_KEY_PASSWORD }}
+          ABIS: ${{ inputs.abis || 'arm64-v8a,armeabi-v7a' }}
         run: |
-          ABIS="${{ inputs.abis || 'arm64-v8a,armeabi-v7a' }}"
+          if ! [[ "$ABIS" =~ ^[a-z0-9_,-]+$ ]]; then
+            echo "ERROR: Invalid abis input: '$ABIS'" >&2
+            exit 1
+          fi
           ./gradlew :TMessagesProj_AppAyu:assembleAfatRelease \
             -PayuAbis="$ABIS" \
             -PayuSplitAbis=true \
             -PayuRequireSigning=true \
             --stacktrace
+          mkdir -p dist
+          cp TMessagesProj_AppAyu/build/outputs/apk/afat/release/*.apk dist/
+
+      - name: Assemble signed Strict FOSS Release APKs (-PayuFoss=true)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_foss != false }}
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          AYU_KEYSTORE_PATH: ${{ runner.temp }}/ayu-release.keystore
+          AYU_KEYSTORE_PASSWORD: ${{ secrets.AYU_KEYSTORE_PASSWORD }}
+          AYU_KEY_ALIAS: ${{ secrets.AYU_KEY_ALIAS }}
+          AYU_KEY_PASSWORD: ${{ secrets.AYU_KEY_PASSWORD }}
+          ABIS: ${{ inputs.abis || 'arm64-v8a,armeabi-v7a' }}
+        run: |
+          if ! [[ "$ABIS" =~ ^[a-z0-9_,-]+$ ]]; then
+            echo "ERROR: Invalid abis input: '$ABIS'" >&2
+            exit 1
+          fi
+          rm -f TMessagesProj_AppAyu/google-services.json
+          ./gradlew :TMessagesProj_AppAyu:verifyAyuFossManifest \
+            -PayuFoss=true \
+            -PayuFossVariant=release \
+            --stacktrace
+          ./gradlew :TMessagesProj_AppAyu:assembleAfatRelease \
+            -PayuFoss=true \
+            -PayuAbis="$ABIS" \
+            -PayuSplitAbis=true \
+            -PayuRequireSigning=true \
+            --stacktrace
+          mkdir -p dist
+          cp TMessagesProj_AppAyu/build/outputs/apk/afat/release/*-foss-*.apk dist/
 
       - name: Verify APKs and generate SHA256SUMS.txt
         run: |
           AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          mkdir -p dist
-          cp TMessagesProj_AppAyu/build/outputs/apk/afat/release/*.apk dist/
           for apk in dist/*.apk; do
             echo "=== Verifying $apk ==="
             "$AAPT2" dump badging "$apk" | head -n 20

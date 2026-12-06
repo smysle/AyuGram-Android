@@ -33,7 +33,12 @@ def ayuApiHashRaw = resolveAyuValue("TG_API_HASH")
 def ayuApiId = (ayuApiIdRaw && ayuApiIdRaw.isInteger()) ? ayuApiIdRaw.toInteger() : 0
 def ayuApiHash = ayuApiHashRaw ?: ""
 
+boolean ayuFoss = Boolean.parseBoolean(
+    (findProperty('ayuFoss') ?: System.getenv('AYU_FOSS') ?: 'false').toString().trim()
+)
 def hasGoogleServicesJson = file("google-services.json").exists()
+boolean applyGoogleServices = !ayuFoss && hasGoogleServicesJson
+def ayuApplicationIdBase = ayuFoss ? "one.ayugram.android.foss" : "one.ayugram.android"
 
 def ayuAbisRaw = resolveAyuValue("ayuAbis")
 def ayuAbis = (ayuAbisRaw ? ayuAbisRaw.split(",") : ["arm64-v8a"])
@@ -82,7 +87,7 @@ android {
     buildToolsVersion '36.0.0'
 
     defaultConfig {
-        applicationId "one.ayugram.android"
+        applicationId ayuApplicationIdBase
         minSdk 23
         targetSdk 36
         versionCode Integer.parseInt(APP_VERSION_CODE)
@@ -94,7 +99,8 @@ android {
 
         buildConfigField "int", "TG_API_ID", "${ayuApiId}"
         buildConfigField "String", "TG_API_HASH", "\"${escapeBuildConfigString(ayuApiHash)}\""
-        buildConfigField "boolean", "AYU_HAS_GOOGLE_SERVICES", "${hasGoogleServicesJson}"
+        buildConfigField "boolean", "AYU_STRICT_FOSS", "${ayuFoss}"
+        buildConfigField "boolean", "AYU_HAS_GOOGLE_SERVICES", "${applyGoogleServices}"
 
         externalNativeBuild {
             cmake {
@@ -143,7 +149,7 @@ android {
             debuggable true
             jniDebuggable true
             applicationIdSuffix ".beta"
-            resValue "string", "ayu_account_type", "one.ayugram.android.beta"
+            resValue "string", "ayu_account_type", "${ayuApplicationIdBase}.beta"
             minifyEnabled false
             shrinkResources false
             multiDexEnabled true
@@ -156,7 +162,7 @@ android {
         release {
             debuggable false
             jniDebuggable false
-            resValue "string", "ayu_account_type", "one.ayugram.android"
+            resValue "string", "ayu_account_type", "${ayuApplicationIdBase}"
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.ayuRelease
             }
@@ -184,6 +190,14 @@ android {
         }
     }
 
+    if (ayuFoss) {
+        sourceSets {
+            afat {
+                manifest.srcFile 'src/foss/AndroidManifest.xml'
+            }
+        }
+    }
+
     if (ayuSplitAbis) {
         splits {
             abi {
@@ -203,10 +217,11 @@ android {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        def fossSuffix = ayuFoss ? "-foss" : ""
         variant.outputs.each { output ->
             def abiFilter = output.filters.find { it.filterType.name() == "ABI" }?.identifier
             def abiLabel = abiFilter ?: (ayuSplitAbis ? "universal" : ayuAbis.join("-"))
-            output.outputFileName.set("AyuGram-${APP_VERSION_NAME}-${abiLabel}-${variant.buildType}.apk")
+            output.outputFileName.set("AyuGram-${APP_VERSION_NAME}${fossSuffix}-${abiLabel}-${variant.buildType}.apk")
         }
     }
 }
@@ -239,6 +254,254 @@ tasks.configureEach { task ->
     }
 }
 
-if (hasGoogleServicesJson) {
+def ayuFossVariantRaw = (findProperty('ayuFossVariant') ?: 'debug').toString().trim().toLowerCase(Locale.ROOT)
+if (!(ayuFossVariantRaw in ['debug', 'release'])) {
+    throw new GradleException("Invalid ayuFossVariant='${ayuFossVariantRaw}'. Expected 'debug' or 'release'.")
+}
+def ayuFossBuildTypeCap = ayuFossVariantRaw.capitalize()
+def ayuFossVariantName = "afat${ayuFossBuildTypeCap}"
+def ayuFossVariantCap = ayuFossVariantName.capitalize()
+
+tasks.register("verifyAyuFossManifest") {
+    group = "verification"
+    description = "Verifies that the merged Strict FOSS AndroidManifest.xml and ayu_account_type contain zero forbidden Google/Firebase/GMS/MLKit/Billing entries."
+    if (ayuFoss) {
+        dependsOn("process${ayuFossVariantCap}MainManifest", "generate${ayuFossVariantCap}ResValues")
+    }
+    doLast {
+        if (!ayuFoss) {
+            throw new GradleException(
+                "verifyAyuFossManifest requires Strict FOSS mode (-PayuFoss=true or AYU_FOSS=true). " +
+                "Re-run with: ./gradlew :TMessagesProj_AppAyu:verifyAyuFossManifest -PayuFoss=true"
+            )
+        }
+        if (plugins.hasPlugin('com.google.gms.google-services')) {
+            throw new GradleException("Forbidden plugin 'com.google.gms.google-services' was applied in Strict FOSS mode!")
+        }
+
+        def manifestCandidates = [
+            layout.buildDirectory.file("intermediates/merged_manifest/${ayuFossVariantName}/process${ayuFossVariantCap}MainManifest/AndroidManifest.xml").get().asFile,
+            layout.buildDirectory.file("intermediates/merged_manifests/${ayuFossVariantName}/process${ayuFossVariantCap}Manifest/AndroidManifest.xml").get().asFile,
+            layout.buildDirectory.file("intermediates/packaged_manifests/${ayuFossVariantName}/process${ayuFossVariantCap}ManifestForPackage/AndroidManifest.xml").get().asFile
+        ]
+        def manifestFile = manifestCandidates.find { it.exists() }
+        if (manifestFile == null) {
+            throw new GradleException(
+                "Merged AndroidManifest.xml not found for variant '${ayuFossVariantName}'. Checked:\n" +
+                manifestCandidates.collect { "  - ${it}" }.join("\n")
+            )
+        }
+
+        def manifestSlurper = new groovy.xml.XmlSlurper(false, true)
+        def manifest = manifestSlurper.parse(manifestFile)
+        manifest.declareNamespace(android: 'http://schemas.android.com/apk/res/android')
+        def resSlurper = new groovy.xml.XmlSlurper(false, false)
+        def violations = []
+
+        def expectedPackage = (ayuFossVariantRaw == 'release') ? "one.ayugram.android.foss" : "one.ayugram.android.foss.beta"
+        def actualPackage = manifest.'@package'.text()
+        if (actualPackage != expectedPackage || !actualPackage.startsWith("one.ayugram.android.foss")) {
+            violations << "Expected package='${expectedPackage}', got '${actualPackage}'"
+        }
+
+        def resValuesFile = layout.buildDirectory.file(
+            "generated/res/resValues/afat/${ayuFossVariantRaw}/values/gradleResValues.xml"
+        ).get().asFile
+        if (!resValuesFile.exists()) {
+            violations << "Generated resValues file not found: ${resValuesFile}"
+        } else {
+            def resValuesXml = resSlurper.parse(resValuesFile)
+            def accountTypeNode = resValuesXml.string.find { it.'@name'.text() == 'ayu_account_type' }
+            def actualAccountType = accountTypeNode ? accountTypeNode.text().trim() : null
+            if (actualAccountType != expectedPackage) {
+                violations << "Expected resValue ayu_account_type='${expectedPackage}', got '${actualAccountType}'"
+            }
+        }
+
+        def forbiddenProviderNames = [
+            "FirebaseInitProvider",
+            "MlKitInitProvider"
+        ]
+        def forbiddenProviderPrefixes = [
+            "com.google.firebase.",
+            "com.google.android.gms.",
+            "com.google.mlkit."
+        ]
+        manifest.application.provider.each { node ->
+            def name = node.'@android:name'.text()
+            def auth = node.'@android:authorities'.text()
+            def simple = name.contains('.') ? name.substring(name.lastIndexOf('.') + 1) : name
+            if (simple in forbiddenProviderNames ||
+                    forbiddenProviderPrefixes.any { name.startsWith(it) } ||
+                    auth.toLowerCase(Locale.ROOT).contains("firebaseinitprovider") ||
+                    auth.toLowerCase(Locale.ROOT).contains("mlkitinitprovider")) {
+                violations << "Forbidden <provider>: name='${name}', authorities='${auth}'"
+            }
+        }
+
+        def forbiddenComponentNames = [
+            "GcmPushListenerService",
+            "FirebaseMessagingService",
+            "FirebaseInstanceIdReceiver",
+            "ComponentDiscoveryService",
+            "AppMeasurementReceiver",
+            "AppMeasurementService",
+            "TransportBackendDiscovery",
+            "JobInfoSchedulerService",
+            "AlarmManagerSchedulerBroadcastReceiver",
+            "MlKitComponentDiscoveryService"
+        ]
+        def forbiddenComponentPrefixes = [
+            "com.google.firebase.",
+            "com.google.android.gms.",
+            "com.google.android.datatransport.",
+            "com.google.mlkit.",
+            "com.android.billingclient.",
+            "com.google.android.play.core.",
+            "androidx.credentials.playservices."
+        ]
+        ['service', 'receiver', 'activity'].each { tag ->
+            manifest.application."${tag}".each { node ->
+                def name = node.'@android:name'.text()
+                def simple = name.contains('.') ? name.substring(name.lastIndexOf('.') + 1) : name
+                if (simple in forbiddenComponentNames ||
+                        forbiddenComponentPrefixes.any { name.startsWith(it) }) {
+                    violations << "Forbidden <${tag}>: name='${name}'"
+                }
+            }
+        }
+
+        def forbiddenPermissions = [
+            "com.google.android.c2dm.permission.RECEIVE",
+            "com.google.android.providers.gsf.permission.READ_GSERVICES",
+            "com.android.vending.BILLING",
+            "${expectedPackage}.permission.MAPS_RECEIVE".toString()
+        ]
+        def presentPermissions = []
+        manifest.'uses-permission'.each { node ->
+            def name = node.'@android:name'.text()
+            if (name) {
+                presentPermissions << name
+            }
+            if (name in forbiddenPermissions || name.endsWith(".permission.MAPS_RECEIVE")) {
+                violations << "Forbidden <uses-permission>: name='${name}'"
+            }
+        }
+        manifest.permission.each { node ->
+            def name = node.'@android:name'.text()
+            if (name in forbiddenPermissions || name.endsWith(".permission.MAPS_RECEIVE")) {
+                violations << "Forbidden <permission>: name='${name}'"
+            }
+        }
+
+        def forbiddenQueryPackages = [
+            "com.google.android.gms.policy_cast_dynamite"
+        ]
+        manifest.queries.'package'.each { node ->
+            def name = node.'@android:name'.text()
+            if (name in forbiddenQueryPackages) {
+                violations << "Forbidden <queries><package>: name='${name}'"
+            }
+        }
+        def forbiddenQueryActions = [
+            "com.android.vending.billing.InAppBillingService.BIND",
+            "com.google.android.apps.play.billingtestcompanion.BillingOverrideService.BIND"
+        ]
+        manifest.queries.intent.action.each { node ->
+            def name = node.'@android:name'.text()
+            if (name in forbiddenQueryActions ||
+                    name.startsWith("com.android.vending.billing.") ||
+                    name.startsWith("com.google.android.apps.play.billingtestcompanion.")) {
+                violations << "Forbidden <queries><intent><action>: name='${name}'"
+            }
+        }
+
+        def forbiddenMetaDataExact = [
+            "com.google.android.gms.version",
+            "firebase_analytics_collection_deactivated",
+            "google_analytics_adid_collection_enabled",
+            "com.google.mlkit.vision.DEPENDENCIES"
+        ]
+        def forbiddenMetaDataPrefixes = [
+            "com.google.firebase.components:",
+            "com.google.android.gms.",
+            "com.google.android.play.billingclient."
+        ]
+        def presentMetaData = []
+        manifest.depthFirst().findAll { it.name() == 'meta-data' }.each { node ->
+            def name = node.'@android:name'.text()
+            if (name) {
+                presentMetaData << name
+            }
+            if (name in forbiddenMetaDataExact ||
+                    forbiddenMetaDataPrefixes.any { name.startsWith(it) }) {
+                violations << "Forbidden <meta-data>: name='${name}'"
+            }
+        }
+
+        // Non-vacuous parser sanity checks + survival of essential AyuGram / Telegram components.
+        if (presentPermissions.size() < 10) {
+            violations << "Unexpectedly few parsed <uses-permission> entries (${presentPermissions.size()}); check XML namespace parsing"
+        }
+        if (presentMetaData.size() < 3) {
+            violations << "Unexpectedly few parsed <meta-data> entries (${presentMetaData.size()}); check XML namespace parsing"
+        }
+
+        def requiredServices = [
+            "org.telegram.messenger.AuthenticatorService",
+            "org.telegram.messenger.ContactsSyncAdapterService",
+            "org.telegram.messenger.NotificationsService"
+        ]
+        def presentServices = manifest.application.service.collect { it.'@android:name'.text() }.findAll { it } as Set
+        requiredServices.each { svc ->
+            if (!(svc in presentServices)) {
+                violations << "Missing required <service> after FOSS merge: ${svc}"
+            }
+        }
+
+        def requiredProviders = [
+            "${expectedPackage}.provider".toString(),
+            "${expectedPackage}.notification_image_provider".toString(),
+            "${expectedPackage}.call_sound_provider".toString()
+        ]
+        def presentAuthorities = manifest.application.provider.collect { it.'@android:authorities'.text() }.findAll { it } as Set
+        requiredProviders.each { auth ->
+            if (!(auth in presentAuthorities)) {
+                violations << "Missing required <provider> authority after FOSS merge: ${auth}"
+            }
+        }
+
+        def requiredAliases = [
+            "org.telegram.messenger.DefaultIcon",
+            "org.telegram.messenger.VintageIcon",
+            "org.telegram.messenger.AquaIcon",
+            "org.telegram.messenger.PremiumIcon",
+            "org.telegram.messenger.TurboIcon",
+            "org.telegram.messenger.NoxIcon"
+        ]
+        def presentAliases = manifest.application.'activity-alias'.collect { it.'@android:name'.text() }.findAll { it } as Set
+        requiredAliases.each { aliasName ->
+            if (!(aliasName in presentAliases)) {
+                violations << "Missing required launcher <activity-alias>: ${aliasName}"
+            }
+        }
+
+        if (!violations.isEmpty()) {
+            throw new GradleException(
+                "Strict FOSS manifest verification FAILED for '${ayuFossVariantName}' (${manifestFile}):\n" +
+                violations.collect { "  - ${it}" }.join("\n")
+            )
+        }
+
+        logger.lifecycle(
+            "verifyAyuFossManifest PASSED [${ayuFossVariantName}]: package=${actualPackage}, " +
+            "ayu_account_type=${expectedPackage}, permissions=${presentPermissions.size()}, " +
+            "services=${presentServices.size()}, providers=${presentAuthorities.size()}, " +
+            "aliases=${presentAliases.size()}, metaData=${presentMetaData.size()}, manifest=${manifestFile}"
+        )
+    }
+}
+
+if (applyGoogleServices) {
     apply plugin: 'com.google.gms.google-services'
 }

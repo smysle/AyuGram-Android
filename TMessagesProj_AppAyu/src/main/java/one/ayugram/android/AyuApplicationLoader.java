@@ -22,6 +22,10 @@ public class AyuApplicationLoader extends ApplicationLoader {
         BuildVars.SUPPORTS_PASSKEYS = false;
         BuildVars.SUPPORTS_FPNV = false;
         BuildVars.CHECK_UPDATES = false;
+        if (BuildConfig.AYU_STRICT_FOSS) {
+            BuildVars.SAFETYNET_KEY = "";
+            BuildVars.GOOGLE_AUTH_CLIENT_ID = "";
+        }
     }
 
     @Override
@@ -56,6 +60,9 @@ public class AyuApplicationLoader extends ApplicationLoader {
 
     @Override
     protected PushListenerController.IPushListenerServiceProvider onCreatePushProvider() {
+        if (BuildConfig.AYU_STRICT_FOSS) {
+            return FossPushProvider.INSTANCE;
+        }
         if (BuildConfig.AYU_HAS_GOOGLE_SERVICES
                 && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()) {
             return PushListenerController.GooglePushListenerServiceProvider.INSTANCE;

@@ -1,0 +1,214 @@
+name: Upstream Sync Check
+
+on:
+  schedule:
+    # Weekly on Monday at 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      create_issue:
+        description: "Open or update a tracking issue when a newer upstream release is detected"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-sync-check
+  cancel-in-progress: true
+
+jobs:
+  check-upstream:
+    name: Check Telegram-Android Upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compare local and upstream Telegram-Android versions
+        id: compare
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          LOCAL_VERSION_NAME=$(grep -E '^APP_VERSION_NAME=' gradle.properties | head -n 1 | cut -d'=' -f2- | tr -d '\r[:space:]')
+          LOCAL_VERSION_CODE=$(grep -E '^APP_VERSION_CODE=' gradle.properties | head -n 1 | cut -d'=' -f2- | tr -d '\r[:space:]')
+
+          UPSTREAM_PROPS=$(curl -fsSL "https://raw.githubusercontent.com/TelegramMessenger/Telegram-Android/master/gradle.properties")
+          UPSTREAM_VERSION_NAME=$(printf '%s\n' "$UPSTREAM_PROPS" | grep -E '^APP_VERSION_NAME=' | head -n 1 | cut -d'=' -f2- | tr -d '\r[:space:]')
+          UPSTREAM_VERSION_CODE=$(printf '%s\n' "$UPSTREAM_PROPS" | grep -E '^APP_VERSION_CODE=' | head -n 1 | cut -d'=' -f2- | tr -d '\r[:space:]')
+
+          if ! [[ "$LOCAL_VERSION_CODE" =~ ^[0-9]+$ ]] || ! [[ "$UPSTREAM_VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            echo "ERROR: Invalid APP_VERSION_CODE (local='${LOCAL_VERSION_CODE}', upstream='${UPSTREAM_VERSION_CODE}')" >&2
+            exit 1
+          fi
+
+          COMMIT_JSON=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/TelegramMessenger/Telegram-Android/commits/master")
+
+          UPSTREAM_SHA=$(printf '%s' "$COMMIT_JSON" | jq -r '.sha')
+          UPSTREAM_SHORT_SHA="${UPSTREAM_SHA:0:9}"
+          UPSTREAM_COMMIT_TITLE=$(printf '%s' "$COMMIT_JSON" | jq -r '.commit.message | split("\n")[0]')
+          UPSTREAM_COMMIT_DATE=$(printf '%s' "$COMMIT_JSON" | jq -r '.commit.committer.date // .commit.author.date // ""')
+          UPSTREAM_COMMIT_URL=$(printf '%s' "$COMMIT_JSON" | jq -r '.html_url')
+
+          UPSTREAM_NEWER="false"
+          STATUS_TEXT="Up to date"
+          if (( UPSTREAM_VERSION_CODE > LOCAL_VERSION_CODE )) || [[ "$UPSTREAM_VERSION_NAME" != "$LOCAL_VERSION_NAME" ]]; then
+            UPSTREAM_NEWER="true"
+            STATUS_TEXT="Update available"
+          fi
+
+          {
+            echo "### Upstream Telegram-Android Sync Check"
+            echo ""
+            echo "| Source | Version Name | Version Code |"
+            echo "| --- | --- | --- |"
+            echo "| Local (\`gradle.properties\`) | \`${LOCAL_VERSION_NAME}\` | \`${LOCAL_VERSION_CODE}\` |"
+            echo "| Upstream (\`TelegramMessenger/Telegram-Android@master\`) | \`${UPSTREAM_VERSION_NAME}\` | \`${UPSTREAM_VERSION_CODE}\` |"
+            echo ""
+            echo "- **Status**: ${STATUS_TEXT}"
+            echo "- **Upstream HEAD**: [\`${UPSTREAM_SHORT_SHA}\`](${UPSTREAM_COMMIT_URL}) (${UPSTREAM_COMMIT_DATE}) — ${UPSTREAM_COMMIT_TITLE}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo "local_version_name=${LOCAL_VERSION_NAME}"
+            echo "local_version_code=${LOCAL_VERSION_CODE}"
+            echo "upstream_version_name=${UPSTREAM_VERSION_NAME}"
+            echo "upstream_version_code=${UPSTREAM_VERSION_CODE}"
+            echo "upstream_sha=${UPSTREAM_SHA}"
+            echo "upstream_short_sha=${UPSTREAM_SHORT_SHA}"
+            echo "upstream_commit_date=${UPSTREAM_COMMIT_DATE}"
+            echo "upstream_commit_url=${UPSTREAM_COMMIT_URL}"
+            echo "upstream_newer=${UPSTREAM_NEWER}"
+            echo "upstream_commit_title<<AYU_EOF"
+            echo "${UPSTREAM_COMMIT_TITLE}"
+            echo "AYU_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open or update upstream sync tracking issue
+        if: steps.compare.outputs.upstream_newer == 'true' && inputs.create_issue != false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LOCAL_VERSION_NAME: ${{ steps.compare.outputs.local_version_name }}
+          LOCAL_VERSION_CODE: ${{ steps.compare.outputs.local_version_code }}
+          UPSTREAM_VERSION_NAME: ${{ steps.compare.outputs.upstream_version_name }}
+          UPSTREAM_VERSION_CODE: ${{ steps.compare.outputs.upstream_version_code }}
+          UPSTREAM_SHA: ${{ steps.compare.outputs.upstream_sha }}
+          UPSTREAM_SHORT_SHA: ${{ steps.compare.outputs.upstream_short_sha }}
+          UPSTREAM_COMMIT_TITLE: ${{ steps.compare.outputs.upstream_commit_title }}
+          UPSTREAM_COMMIT_DATE: ${{ steps.compare.outputs.upstream_commit_date }}
+          UPSTREAM_COMMIT_URL: ${{ steps.compare.outputs.upstream_commit_url }}
+        run: |
+          set -euo pipefail
+
+          gh label create "upstream-sync" \
+            --color "1D76DB" \
+            --description "Upstream Telegram-Android release tracking" \
+            2>/dev/null || true
+
+          git fetch --no-tags origin upstream-master:refs/remotes/origin/upstream-master 2>/dev/null || true
+
+          TOUCHPOINT_MD=""
+          TOUCHPOINT_COUNT=0
+          if git rev-parse --verify origin/upstream-master >/dev/null 2>&1; then
+            MODIFIED_FILES=$(git diff --name-only --diff-filter=M origin/upstream-master..HEAD -- TMessagesProj/ | sort)
+            ALL_DIFF_COUNT=$(git diff --name-only origin/upstream-master..HEAD -- TMessagesProj/ | wc -l | tr -d '[:space:]')
+            if [ -n "$MODIFIED_FILES" ]; then
+              TOUCHPOINT_COUNT=$(printf '%s\n' "$MODIFIED_FILES" | wc -l | tr -d '[:space:]')
+              TOUCHPOINT_MD=$(printf '%s\n' "$MODIFIED_FILES" | sed 's/^/- `/' | sed 's/$/`/')
+            else
+              TOUCHPOINT_MD="- _(none)_"
+            fi
+          else
+            ALL_DIFF_COUNT="unknown"
+            TOUCHPOINT_MD="- _(unable to resolve \`origin/upstream-master\` in this repository)_"
+          fi
+
+          MATCH_KEY="Telegram Android ${UPSTREAM_VERSION_NAME} (${UPSTREAM_VERSION_CODE})"
+          ISSUE_TITLE="Upstream sync: ${MATCH_KEY}"
+          BODY_FILE="${RUNNER_TEMP}/upstream-sync-issue.md"
+
+          cat > "$BODY_FILE" <<EOF
+          A newer official **${MATCH_KEY}** release is available on \`TelegramMessenger/Telegram-Android\` (\`master\`).
+
+          ### Version Comparison
+
+          | Source | Version Name | Version Code |
+          | --- | --- | --- |
+          | Local (\`gradle.properties\`) | \`${LOCAL_VERSION_NAME}\` | \`${LOCAL_VERSION_CODE}\` |
+          | Upstream (\`master\`) | \`${UPSTREAM_VERSION_NAME}\` | \`${UPSTREAM_VERSION_CODE}\` |
+
+          - **Upstream HEAD**: [\`${UPSTREAM_SHORT_SHA}\`](${UPSTREAM_COMMIT_URL}) (\`${UPSTREAM_SHA}\`)
+          - **Commit Date**: \`${UPSTREAM_COMMIT_DATE}\`
+          - **Commit Subject**: ${UPSTREAM_COMMIT_TITLE}
+
+          ### Merge Checklist (from \`docs/ARCHITECTURE.md\`)
+
+          \`\`\`bash
+          git fetch upstream
+          git checkout upstream-master
+          git merge --ff-only upstream/master
+          git push origin upstream-master
+
+          git checkout main
+          git merge upstream-master
+          \`\`\`
+
+          - [ ] Fast-forward \`upstream-master\` to \`upstream/master\` without committing AyuGram changes there
+          - [ ] Merge \`upstream-master\` into \`main\` and resolve only minimal \`:TMessagesProj\` touchpoints (never hand-edit upstream submodules)
+          - [ ] Verify pure-JVM core tests: \`./gradlew :AyuCore:test\`
+          - [ ] Verify Strict FOSS manifest gate (debug & release): \`./gradlew :TMessagesProj_AppAyu:verifyAyuFossManifest -PayuFoss=true\` and \`-PayuFossVariant=release\`
+          - [ ] Verify Android APK build: \`./gradlew :TMessagesProj_AppAyu:assembleAfatDebug -PayuAbis=arm64-v8a\`
+          - [ ] Smoke-test M1 (Ghost/Anti-Recall/Edit History), M2 (Filters/Translator/URL Hygiene/SAF Backups), and M3 (Streamer Mode/App Icon/QoL/Strict FOSS)
+
+          ### Modified Upstream \`:TMessagesProj\` Touchpoints (${TOUCHPOINT_COUNT} modified / ${ALL_DIFF_COUNT} total diff vs \`origin/upstream-master\`)
+
+          <details>
+          <summary>Show modified upstream files under <code>TMessagesProj/</code></summary>
+
+          ${TOUCHPOINT_MD}
+
+          </details>
+          EOF
+
+          EXISTING_ISSUE=$(gh issue list \
+            --state open \
+            --label "upstream-sync" \
+            --limit 100 \
+            --json number,title \
+            | jq -r --arg pat "$MATCH_KEY" '[.[] | select(.title | contains($pat))][0].number // empty')
+
+          if [ -z "$EXISTING_ISSUE" ]; then
+            gh issue create \
+              --title "$ISSUE_TITLE" \
+              --label "upstream-sync" \
+              --body-file "$BODY_FILE"
+          else
+            EXISTING_TEXT=$(gh issue view "$EXISTING_ISSUE" \
+              --json body,comments \
+              --jq '[.body, (.comments[].body)] | join("\n")')
+            if printf '%s' "$EXISTING_TEXT" | grep -qF "$UPSTREAM_SHORT_SHA"; then
+              echo "Tracking issue #${EXISTING_ISSUE} already records upstream commit ${UPSTREAM_SHORT_SHA}; skipping duplicate comment."
+            else
+              COMMENT_FILE="${RUNNER_TEMP}/upstream-sync-comment.md"
+              cat > "$COMMENT_FILE" <<EOF
+          Upstream \`master\` moved to a newer commit while still at **${MATCH_KEY}**:
+
+          - **Upstream HEAD**: [\`${UPSTREAM_SHORT_SHA}\`](${UPSTREAM_COMMIT_URL}) (\`${UPSTREAM_SHA}\`)
+          - **Commit Date**: \`${UPSTREAM_COMMIT_DATE}\`
+          - **Commit Subject**: ${UPSTREAM_COMMIT_TITLE}
+          - **Modified \`:TMessagesProj\` touchpoints**: ${TOUCHPOINT_COUNT} modified / ${ALL_DIFF_COUNT} total vs \`origin/upstream-master\`
+          EOF
+              gh issue comment "$EXISTING_ISSUE" --body-file "$COMMENT_FILE"
+            fi
+          fi
