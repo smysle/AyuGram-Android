@@ -395,6 +395,8 @@ public class NotificationCenter {
     public static final int aiChatStyleUpdated = totalEvents++; // [AI-ALWAYS] args: dialogId
     // AyuGram
     public static final int ayuGhostModeChanged = totalEvents++;
+    public static final int ayuFiltersUpdated = totalEvents++;
+    public static final int ayuTranslationSettingsChanged = totalEvents++;
 
     public static boolean alreadyLogged;
 

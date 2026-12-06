@@ -5,12 +5,15 @@ import android.content.SharedPreferences;
 
 import androidx.annotation.NonNull;
 
+import java.util.List;
+
 import one.ayugram.core.AyuBackupCodec;
 import one.ayugram.core.AyuBackupImportResult;
 import one.ayugram.core.AyuGhostAccountSettings;
 import one.ayugram.core.AyuGhostConfig;
 import one.ayugram.core.AyuSettingsModel;
 import one.ayugram.core.AyuUrlHygiene;
+import one.ayugram.core.LinkPreviewRule;
 
 /**
  * M0 configuration bridge backed by {@link SharedPreferences} and {@link AyuSettingsModel}.
@@ -61,12 +64,23 @@ public final class AyuConfig {
     }
 
     @NonNull
+    public static String exportBackupPrettyJson() {
+        return AyuBackupCodec.exportDiffPrettyJson(currentSettings);
+    }
+
+    @NonNull
     public static AyuBackupImportResult importBackupJson(@NonNull String json) {
+        // Deliberately preserves AyuSecrets untouched.
         AyuBackupImportResult result = AyuBackupCodec.importJson(json);
         if (result.getValid() && result.getSettings() != null) {
             updateSettings(result.getSettings());
         }
         return result;
+    }
+
+    public static synchronized void resetToDefaults() {
+        // Deliberately preserves AyuSecrets untouched.
+        updateSettings(AyuSettingsModel.DEFAULT);
     }
 
     @NonNull
@@ -122,6 +136,86 @@ public final class AyuConfig {
 
     public static synchronized void setShowGhostToggleInDrawer(boolean enabled) {
         updateSettings(currentSettings.withShowGhostToggleInDrawer(enabled));
+    }
+
+    public static synchronized void setFiltersEnabled(boolean enabled) {
+        updateSettings(currentSettings.withFiltersEnabled(enabled));
+    }
+
+    public static synchronized void setFiltersEnabledInChats(boolean enabled) {
+        updateSettings(currentSettings.withFiltersEnabledInChats(enabled));
+    }
+
+    public static synchronized void setHideFromBlocked(boolean enabled) {
+        updateSettings(currentSettings.withHideFromBlocked(enabled));
+    }
+
+    public static synchronized void setHideRepliesToBlocked(boolean enabled) {
+        updateSettings(currentSettings.withHideRepliesToBlocked(enabled));
+    }
+
+    public static synchronized void setShadowBanIds(@NonNull List<Long> ids) {
+        updateSettings(currentSettings.withShadowBanIds(ids));
+    }
+
+    public static synchronized void setTranslationProvider(@NonNull String provider) {
+        updateSettings(currentSettings.withTranslationProvider(provider));
+    }
+
+    public static synchronized void setKeepOriginalAfterTranslation(boolean enabled) {
+        updateSettings(currentSettings.withKeepOriginalAfterTranslation(enabled));
+    }
+
+    public static synchronized void setDeepLMode(@NonNull String mode) {
+        updateSettings(currentSettings.withDeepLMode(mode));
+    }
+
+    public static synchronized void setDeepLFormality(@NonNull String formality) {
+        updateSettings(currentSettings.withDeepLFormality(formality));
+    }
+
+    public static synchronized void setDeepLxCustomApi(@NonNull String api) {
+        updateSettings(currentSettings.withDeepLxCustomApi(api));
+    }
+
+    public static synchronized void setLlmApiFormat(@NonNull String format) {
+        updateSettings(currentSettings.withLlmApiFormat(format));
+    }
+
+    public static synchronized void setLlmApiUrl(@NonNull String url) {
+        updateSettings(currentSettings.withLlmApiUrl(url));
+    }
+
+    public static synchronized void setLlmModel(@NonNull String model) {
+        updateSettings(currentSettings.withLlmModel(model));
+    }
+
+    public static synchronized void setLlmSystemPrompt(@NonNull String prompt) {
+        updateSettings(currentSettings.withLlmSystemPrompt(prompt));
+    }
+
+    public static synchronized void setLlmTemperature(double temperature) {
+        updateSettings(currentSettings.withLlmTemperature(temperature));
+    }
+
+    public static synchronized void setLlmUseContext(boolean enabled) {
+        updateSettings(currentSettings.withLlmUseContext(enabled));
+    }
+
+    public static synchronized void setStripUrlTrackingParams(boolean enabled) {
+        updateSettings(currentSettings.withStripUrlTrackingParams(enabled));
+    }
+
+    public static synchronized void setImproveLinkPreviews(boolean enabled) {
+        updateSettings(currentSettings.withImproveLinkPreviews(enabled));
+    }
+
+    public static synchronized void setDisableOpenLinkWarning(boolean enabled) {
+        updateSettings(currentSettings.withDisableOpenLinkWarning(enabled));
+    }
+
+    public static synchronized void setLinkPreviewRules(@NonNull List<LinkPreviewRule> rules) {
+        updateSettings(currentSettings.withLinkPreviewRules(rules));
     }
 
     @NonNull
